@@ -109,7 +109,6 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   text-shadow: 0 0 6px rgb(125 219 176 / 0.35);
-  mask-image: linear-gradient(to right, transparent, #000 6px, #000 calc(100% - 16px), transparent);
 }
 .retro-title > span {
   display: inline-block;
@@ -121,6 +120,10 @@
   max-width: 100%;
   padding-right: 0;
   vertical-align: top;
+}
+/* Only a scrolling title fades, and only where more is coming in. */
+.retro-title[data-scroll] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
 }
 .retro-title[data-scroll] > span {
   animation: retro-marquee 14s linear infinite;
