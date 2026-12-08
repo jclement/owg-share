@@ -129,6 +129,8 @@ passkeys.post("/register/verify", async (c) => {
   if (!challengeData) {
     return error("Challenge expired", "CHALLENGE_EXPIRED");
   }
+  // Single use, whatever the outcome
+  await c.env.KV.delete(`challenge:reg:${userId}`);
 
   const { challenge } = JSON.parse(challengeData);
 
@@ -163,8 +165,6 @@ passkeys.post("/register/verify", async (c) => {
     JSON.stringify(credential.transports || []),
     body.name || "New passkey"
   ).run();
-
-  await c.env.KV.delete(`challenge:reg:${userId}`);
 
   return json({ verified: true, id: credential.id });
 });

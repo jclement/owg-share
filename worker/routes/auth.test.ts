@@ -196,6 +196,9 @@ describe("Auth routes", () => {
       expect(body.data.challenge).toBe("test-challenge-abc");
       expect(body.data.userId).toBeDefined();
       expect(mockKV.put).toHaveBeenCalledOnce();
+      const [key, value] = mockKV.put.mock.calls[0];
+      expect(key).toBe(`challenge:signup:${body.data.userId}`);
+      expect(JSON.parse(value)).toMatchObject({ username: "newuser", firstUser: true });
     });
 
     it("returns error when username is empty", async () => {
@@ -255,6 +258,7 @@ describe("Auth routes", () => {
       mockKV.get.mockResolvedValue(JSON.stringify({
         challenge: "stored-challenge",
         username: "newuser",
+        firstUser: true,
       }));
 
       mockVerifyRegistrationResponse.mockResolvedValue({
@@ -288,7 +292,53 @@ describe("Auth routes", () => {
       expect(res.headers.get("Set-Cookie")).toContain("session=");
       expect(res.headers.get("Set-Cookie")).toContain("HttpOnly");
       expect(mockBatch).toHaveBeenCalledOnce();
-      expect(mockKV.delete).toHaveBeenCalled(); // challenge cleanup
+      expect(mockKV.delete).toHaveBeenCalledWith("challenge:signup:new-user-id"); // challenge cleanup
+    });
+
+    it("refuses a first-user challenge once someone has registered", async () => {
+      mockKV.get.mockResolvedValue(JSON.stringify({ challenge: "c", username: "late", firstUser: true }));
+      mockFirst.mockResolvedValue({ count: 1 });
+
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/auth/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "u2", credential: {} }),
+      }), createEnv());
+
+      expect(res.status).toBe(403);
+      expect((await res.json<any>()).error.code).toBe("SETUP_COMPLETE");
+      expect(mockVerifyRegistrationResponse).not.toHaveBeenCalled();
+      expect(mockBatch).not.toHaveBeenCalled();
+    });
+
+    it("requires a session to finish adding a user", async () => {
+      mockKV.get.mockResolvedValue(JSON.stringify({ challenge: "c", username: "second", firstUser: false }));
+
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/auth/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "u2", credential: {} }),
+      }), createEnv());
+
+      expect(res.status).toBe(401);
+      expect(mockBatch).not.toHaveBeenCalled();
+    });
+
+    it("reads challenges from the signup namespace and burns them even on failure", async () => {
+      mockKV.get.mockResolvedValue(JSON.stringify({ challenge: "c", username: "x", firstUser: true }));
+      mockVerifyRegistrationResponse.mockRejectedValue(new Error("nope"));
+
+      const app = createApp();
+      await app.fetch(makeRequest("/auth/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "u3", credential: {} }),
+      }), createEnv());
+
+      expect(mockKV.get).toHaveBeenCalledWith("challenge:signup:u3");
+      expect(mockKV.delete).toHaveBeenCalledWith("challenge:signup:u3");
     });
 
     it("returns error when challenge is expired", async () => {
@@ -311,6 +361,7 @@ describe("Auth routes", () => {
       mockKV.get.mockResolvedValue(JSON.stringify({
         challenge: "stored-challenge",
         username: "user",
+        firstUser: true,
       }));
 
       mockVerifyRegistrationResponse.mockRejectedValue(new Error("Invalid attestation"));
@@ -453,6 +504,8 @@ describe("Auth routes", () => {
 
       expect(res.status).toBe(401);
       expect(body.error.code).toBe("AUTH_FAILED");
+      // The challenge is gone: the same one cannot be tried again
+      expect(mockKV.delete).toHaveBeenCalledWith("challenge:auth:ch-id");
     });
   });
 

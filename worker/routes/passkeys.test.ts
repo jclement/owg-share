@@ -377,6 +377,8 @@ describe("Passkey routes", () => {
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("VERIFICATION_FAILED");
+      // Burned even on failure, so it cannot be replayed
+      expect(mockKV.delete).toHaveBeenCalledWith(expect.stringMatching(/^challenge:reg:/));
     });
   });
 });

@@ -59,10 +59,8 @@ auth.post("/register/options", async (c) => {
 
   if (!isFirstUser) {
     // Must be authenticated to add new users
-    const token = getSessionToken(c.req.raw);
-    if (!token) return error("Authentication required", "UNAUTHORIZED", 401);
-    const session = await getSession(c.env, token);
-    if (!session) return error("Session expired", "SESSION_EXPIRED", 401);
+    const session = await currentSession(c.env, c.req.raw);
+    if (!session) return error("Authentication required", "UNAUTHORIZED", 401);
   }
 
   // Check username uniqueness
@@ -86,10 +84,11 @@ auth.post("/register/options", async (c) => {
     },
   });
 
-  // Store challenge in KV with 5-minute TTL
+  // Store challenge in KV with 5-minute TTL. Its own key prefix: passkeys.ts
+  // keys its add-a-passkey challenges by an existing user's id.
   await c.env.KV.put(
-    `challenge:reg:${userId}`,
-    JSON.stringify({ challenge: options.challenge, username }),
+    `challenge:signup:${userId}`,
+    JSON.stringify({ challenge: options.challenge, username, firstUser: isFirstUser }),
     { expirationTtl: 300 }
   );
 
@@ -100,12 +99,29 @@ auth.post("/register/options", async (c) => {
 auth.post("/register/verify", async (c) => {
   const body = await c.req.json<{ userId: string; credential: unknown }>();
 
-  const challengeData = await c.env.KV.get(`challenge:reg:${body.userId}`);
+  const challengeKey = `challenge:signup:${body.userId}`;
+  const challengeData = await c.env.KV.get(challengeKey);
   if (!challengeData) {
     return error("Registration challenge expired", "CHALLENGE_EXPIRED");
   }
+  // Single use, whatever the outcome
+  await c.env.KV.delete(challengeKey);
 
-  const { challenge, username } = JSON.parse(challengeData);
+  const { challenge, username, firstUser } = JSON.parse(challengeData) as {
+    challenge: string; username: string; firstUser?: boolean;
+  };
+
+  // Re-check who may register now, not only when the options were issued:
+  // first-user setup closes as soon as anyone has registered, and adding a
+  // user needs a live session at both steps.
+  if (firstUser) {
+    const userCount = await c.env.DB.prepare("SELECT COUNT(*) as count FROM users").first<{ count: number }>();
+    if (userCount && userCount.count > 0) {
+      return error("Setup is already complete", "SETUP_COMPLETE", 403);
+    }
+  } else if (!(await currentSession(c.env, c.req.raw))) {
+    return error("Authentication required", "UNAUTHORIZED", 401);
+  }
 
   let verification;
   try {
@@ -148,9 +164,6 @@ auth.post("/register/verify", async (c) => {
     ),
   ]);
 
-  // Clean up challenge
-  await c.env.KV.delete(`challenge:reg:${userId}`);
-
   // Create session
   const token = await createSession(c.env, userId);
 
@@ -191,6 +204,9 @@ auth.post("/login/verify", async (c) => {
   if (!challengeData) {
     return error("Authentication challenge expired", "CHALLENGE_EXPIRED");
   }
+  // Single use, whatever the outcome: a failed attempt cannot be retried
+  // against the same challenge.
+  await c.env.KV.delete(`challenge:auth:${body.challengeId}`);
 
   const { challenge } = JSON.parse(challengeData);
   const credentialResponse = body.credential as { id: string; response: { authenticatorData: string } } & Parameters<typeof verifyAuthenticationResponse>[0]["response"];
@@ -235,9 +251,6 @@ auth.post("/login/verify", async (c) => {
     .bind(verification.authenticationInfo.newCounter, passkey.id)
     .run();
 
-  // Clean up challenge
-  await c.env.KV.delete(`challenge:auth:${body.challengeId}`);
-
   // Create session
   const token = await createSession(c.env, passkey.user_id);
 
@@ -252,6 +265,11 @@ auth.post("/login/verify", async (c) => {
     }
   );
 });
+
+async function currentSession(env: Env, request: Request) {
+  const token = getSessionToken(request);
+  return token ? getSession(env, token) : null;
+}
 
 // Logout
 auth.post("/logout", async (c) => {
