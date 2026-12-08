@@ -1,6 +1,6 @@
 import { useRef, useEffect } from "react";
 import { EditorView, placeholder as placeholderExt } from "@codemirror/view";
-import { EditorState, type Extension } from "@codemirror/state";
+import { EditorState, Compartment, type Extension } from "@codemirror/state";
 import { basicSetup } from "codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { markdown } from "@codemirror/lang-markdown";
@@ -18,6 +18,7 @@ import { cpp } from "@codemirror/lang-cpp";
 import { php } from "@codemirror/lang-php";
 import { StreamLanguage } from "@codemirror/language";
 import { ruby } from "@codemirror/legacy-modes/mode/ruby";
+import { useTheme } from "../ThemeProvider";
 
 function getLanguageExtension(lang: string) {
   const map: Record<string, () => Extension> = {
@@ -42,6 +43,9 @@ export function CodeEditor({ value, onChange, language = "", placeholder = "", m
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const themeRef = useRef(new Compartment());
+  const { resolved } = useTheme();
+  const resolvedRef = useRef(resolved);
 
   // Create editor on mount
   useEffect(() => {
@@ -49,7 +53,7 @@ export function CodeEditor({ value, onChange, language = "", placeholder = "", m
 
     const extensions = [
       basicSetup,
-      oneDark,
+      themeRef.current.of(resolvedRef.current === "dark" ? oneDark : []),
       EditorView.lineWrapping,
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
@@ -57,7 +61,7 @@ export function CodeEditor({ value, onChange, language = "", placeholder = "", m
         }
       }),
       EditorView.theme({
-        "&": { minHeight, fontSize: "14px" },
+        "&": { minHeight, fontSize: "13.5px" },
         ".cm-scroller": { overflow: "auto" },
         ".cm-content": { fontFamily: "var(--font-mono)" },
       }),
@@ -82,6 +86,11 @@ export function CodeEditor({ value, onChange, language = "", placeholder = "", m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Follow the app's light or dark theme.
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: themeRef.current.reconfigure(resolved === "dark" ? oneDark : []) });
+  }, [resolved]);
+
   // Sync external value changes (but not from typing)
   useEffect(() => {
     const view = viewRef.current;
@@ -97,7 +106,7 @@ export function CodeEditor({ value, onChange, language = "", placeholder = "", m
   return (
     <div
       ref={containerRef}
-      className="rounded-lg border border-neutral-300 dark:border-neutral-700 overflow-hidden [&_.cm-editor]:!outline-none"
+      className="rounded-[10px] border border-line overflow-hidden bg-bg [&_.cm-editor]:!outline-none [&_.cm-focused]:!outline-none focus-within:border-accent transition-colors"
     />
   );
 }

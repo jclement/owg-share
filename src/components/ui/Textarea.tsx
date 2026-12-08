@@ -1,4 +1,5 @@
 import { type TextareaHTMLAttributes, forwardRef } from "react";
+import { FieldLabel, FieldError } from "./Field";
 
 interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   label?: string;
@@ -10,19 +11,15 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
     const inputId = id || label?.toLowerCase().replace(/\s+/g, "-");
 
     return (
-      <div className="space-y-1">
-        {label && (
-          <label htmlFor={inputId} className="block text-sm font-medium text-neutral-300">
-            {label}
-          </label>
-        )}
+      <div>
+        {label && <FieldLabel htmlFor={inputId}>{label}</FieldLabel>}
         <textarea
           ref={ref}
           id={inputId}
-          className={`w-full px-3 py-2 bg-neutral-900 border border-neutral-700 rounded-lg text-neutral-100 placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary transition-colors resize-y font-mono text-sm ${error ? "border-red-500" : ""} ${className}`}
+          className={`w-full px-3 py-2 bg-bg border border-line rounded-[9px] text-fg placeholder:text-muted/80 outline-none focus:border-accent transition-colors resize-y font-mono text-sm ${error ? "border-danger" : ""} ${className}`}
           {...props}
         />
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        <FieldError>{error}</FieldError>
       </div>
     );
   }

@@ -35,24 +35,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast: addToast }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+      <div className="fixed bottom-4 left-4 right-4 sm:left-auto z-[60] flex flex-col gap-2 items-stretch sm:items-end" aria-live="polite">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg border backdrop-blur-sm min-w-[300px] animate-in slide-in-from-right ${
-              t.type === "success"
-                ? "bg-green-50/90 dark:bg-green-950/80 border-green-300 dark:border-green-800 text-green-800 dark:text-green-200"
-                : t.type === "error"
-                  ? "bg-red-50/90 dark:bg-red-950/80 border-red-300 dark:border-red-800 text-red-800 dark:text-red-200"
-                  : "bg-blue-50/90 dark:bg-blue-950/80 border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-200"
-            }`}
+            className="flex items-center gap-3 pl-3.5 pr-2.5 py-2.5 rounded-xl shadow-[0_12px_40px_rgba(0,0,0,0.3)] border border-line bg-surface text-fg sm:min-w-[300px] sm:max-w-md"
           >
-            {t.type === "success" && <CheckCircle size={18} />}
-            {t.type === "error" && <AlertCircle size={18} />}
-            {t.type === "info" && <Info size={18} />}
+            {t.type === "success" && <CheckCircle size={17} className="text-accent shrink-0" />}
+            {t.type === "error" && <AlertCircle size={17} className="text-danger shrink-0" />}
+            {t.type === "info" && <Info size={17} className="text-muted shrink-0" />}
             <span className="flex-1 text-sm">{t.message}</span>
-            <button onClick={() => removeToast(t.id)} className="opacity-60 hover:opacity-100">
-              <X size={16} />
+            <button type="button" onClick={() => removeToast(t.id)} className="p-1 rounded-md text-muted hover:text-fg cursor-pointer" aria-label="Dismiss">
+              <X size={15} />
             </button>
           </div>
         ))}
