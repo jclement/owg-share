@@ -1,4 +1,6 @@
 import { type SelectHTMLAttributes, forwardRef } from "react";
+import { ChevronDown } from "lucide-react";
+import { FieldLabel, FieldError, fieldControl } from "./Field";
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label?: string;
@@ -11,25 +13,24 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
     const selectId = id || label?.toLowerCase().replace(/\s+/g, "-");
 
     return (
-      <div className="space-y-1">
-        {label && (
-          <label htmlFor={selectId} className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {label}
-          </label>
-        )}
-        <select
-          ref={ref}
-          id={selectId}
-          className={`w-full px-3 py-2 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-lg text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary transition-colors ${error ? "border-red-500" : ""} ${className}`}
-          {...props}
-        >
-          {options.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        {error && <p className="text-sm text-red-400">{error}</p>}
+      <div>
+        {label && <FieldLabel htmlFor={selectId}>{label}</FieldLabel>}
+        <div className="relative">
+          <select
+            ref={ref}
+            id={selectId}
+            className={`${fieldControl} appearance-none pr-9 cursor-pointer ${error ? "border-danger" : ""} ${className}`}
+            {...props}
+          >
+            {options.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
+        </div>
+        <FieldError>{error}</FieldError>
       </div>
     );
   }
