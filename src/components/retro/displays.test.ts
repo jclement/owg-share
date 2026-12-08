@@ -6,7 +6,7 @@ import { createDisplayState, drawDisplay, stepDisplay, type Surfaces } from "./d
 
 /** A 2D context that accepts everything and records what was called. */
 function fakeContext() {
-  const calls: Array<{ name: string; args: unknown[] }> = [];
+  const calls: Array<{ name: string; args: unknown[]; fillStyle?: unknown }> = [];
   const target: Record<string, unknown> = {
     createLinearGradient: () => ({ addColorStop() {} }),
     createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
@@ -22,7 +22,7 @@ function fakeContext() {
         };
       }
       return (...args: unknown[]) => {
-        calls.push({ name: prop, args });
+        calls.push({ name: prop, args, fillStyle: t.fillStyle });
       };
     },
     set(t, prop: string, value) {
@@ -163,6 +163,52 @@ describe("displays", () => {
     stepDisplay("rta", surfaces, input(f.graph, false), s);
     expect(s.rtaReadout).toBeNull();
     expect(texts(surfaces.screen!)).toContain("PK --");
+  });
+
+  it("analyser: a louder tone above 20 kHz is not reported as the peak", () => {
+    const f = fakeGraph();
+    f.spectrum.getFloatFrequencyData.mockImplementation((out: Float32Array) => {
+      out.fill(-110);
+      out[42] = -20;
+      out[43] = -19.6;
+      out[44] = -24;
+      out[939] = -5; // ~22 kHz
+    });
+    const s = createDisplayState();
+    stepDisplay("rta", surfaces, input(f.graph, true), s);
+    expect(s.rtaReadout!.hz).toBeGreaterThan(990);
+    expect(s.rtaReadout!.hz).toBeLessThan(1030);
+  });
+
+  it("VU: after Stop, the loop runs until the PEAK lamp is drawn out", () => {
+    const f = fakeGraph();
+    // Near full scale: lights the lamp.
+    f.left.getFloatTimeDomainData.mockImplementation((out: Float32Array) => {
+      for (let i = 0; i < out.length; i++) out[i] = 0.95 * Math.sin((2 * Math.PI * 1000 * i) / RATE);
+    });
+    const s = createDisplayState();
+    let now = 1000;
+    const ctx = ctxOf(surfaces.screen!);
+    /** The fills of the frame drawn last (each frame starts with a clearRect). */
+    const lastFrameFills = () => {
+      const start = ctx.calls.map((k) => k.name).lastIndexOf("clearRect");
+      return ctx.calls.slice(start).filter((k) => k.name === "fill").map((k) => k.fillStyle);
+    };
+    const LIT = "#ff6b5a";
+    stepDisplay("vu", surfaces, input(f.graph, true, now), s);
+    const litAt = now;
+    expect(s.lamps[0]).toBe(litAt);
+    expect(lastFrameFills()).toContain(LIT);
+    let moving = true;
+    while (moving && now < 5000) {
+      now += 16;
+      moving = stepDisplay("vu", surfaces, input(f.graph, false, now), s);
+    }
+    // The needle rests well before 700 ms; the loop still ran past the lamp.
+    expect(now - litAt).toBeGreaterThanOrEqual(700);
+    // And the last frame drew both lamps unlit.
+    expect(lastFrameFills()).not.toContain(LIT);
+    expect(lastFrameFills().length).toBe(2);
   });
 
   it("VU: needles rise while playing, then fall back and the loop may rest", () => {

@@ -591,4 +591,47 @@ describe("RetroPlayer display modes", () => {
     expect(left.getFloatTimeDomainData).not.toHaveBeenCalled();
     expect(playSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("a display shown again after Stop is at rest, not frozen at the levels it had when left", async () => {
+    // Canvases that record the colour of every rectangle they fill.
+    const fills = new WeakMap<HTMLCanvasElement, string[]>();
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement) {
+      const log: string[] = [];
+      fills.set(this, log);
+      const state: Record<string, unknown> = {};
+      return new Proxy(state, {
+        get: (t, prop: string) =>
+          prop in t ? t[prop] : prop === "fillRect" ? () => log.push(String(t.fillStyle)) : () => ({ addColorStop() {} }),
+        set: (t, prop: string, v) => ((t[prop] = v), true),
+      }) as unknown as CanvasRenderingContext2D;
+    } as unknown as HTMLCanvasElement["getContext"]);
+    const DIM = "rgba(125, 219, 176, 0.09)";
+    const meterFills = () => fills.get(container.querySelector<HTMLCanvasElement>(".retro-meter-canvas")!) ?? [];
+
+    await render();
+    await press("Play");
+    const ctx = FakeAudioContext.instances[0];
+    const [left, right] = ctx.createAnalyser.mock.results.map((r) => r.value as Record<string, ReturnType<typeof vi.fn>>);
+    for (const a of [left, right]) a.getFloatTimeDomainData.mockImplementation((out: Float32Array) => out.fill(0.5));
+    const raf = vi.mocked(requestAnimationFrame);
+    let now = 1000;
+    const runFrames = async (max: number) => {
+      for (let i = 0; i < max; i++) {
+        const before = raf.mock.calls.length;
+        const frame = raf.mock.calls[before - 1][0];
+        await act(async () => { frame((now += 16)); });
+        if (raf.mock.calls.length === before) return; // the loop came to rest
+      }
+    };
+    await runFrames(30);
+    expect(meterFills().some((c) => c !== DIM)).toBe(true); // lit while playing
+
+    await act(async () => { display().click(); }); // -> scope
+    await press("Stop");
+    await runFrames(100);
+    for (let i = 0; i < 5; i++) await act(async () => { display().click(); }); // back to the meters
+    expect(display().getAttribute("data-mode")).toBe("meters");
+    expect(meterFills().length).toBeGreaterThan(0);
+    expect(meterFills().every((c) => c === DIM)).toBe(true);
+  });
 });

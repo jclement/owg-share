@@ -29,7 +29,8 @@ export function stepNeedles(surfaces: Surfaces, input: StepInput, s: DisplayStat
   for (let ch = 0; ch < 2; ch++) {
     // A VU needle takes about 300 ms to reach a step: a 65 ms time constant.
     s.needles[ch] = ballistics(s.needles[ch], targets[ch], dt, reducedMotion ? 250 : 65, reducedMotion ? 600 : 65);
-    if (s.needles[ch] > 0.002) moving = true;
+    // Keep drawing until the needle rests and the PEAK lamp has gone out.
+    if (s.needles[ch] > 0.002 || now - s.lamps[ch] < LAMP_MS) moving = true;
   }
   s.live = active;
   drawNeedles(surfaces, input, s);

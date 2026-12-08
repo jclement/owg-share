@@ -61,18 +61,19 @@ export function logPosition(hz: number, minHz: number, maxHz: number): number {
 }
 
 /**
- * The strongest peak of a float spectrum (dB per bin), at or above minHz,
- * refined by parabolic interpolation over its neighbours. null when there is
- * no finite bin.
+ * The strongest peak of a float spectrum (dB per bin) between minHz and
+ * maxHz, refined by parabolic interpolation over its neighbours. null when
+ * there is no finite bin in that range.
  */
-export function peakFrequency(db: ArrayLike<number>, sampleRate: number, minHz = 20): { hz: number; db: number } | null {
+export function peakFrequency(db: ArrayLike<number>, sampleRate: number, minHz = 20, maxHz = Infinity): { hz: number; db: number } | null {
   const bins = db.length;
   if (bins < 3 || !(sampleRate > 0)) return null;
   const hzPerBin = sampleRate / 2 / bins;
   const first = Math.max(1, Math.ceil(minHz / hzPerBin));
+  const last = Math.min(bins - 2, Math.floor(maxHz / hzPerBin));
   let k = -1;
   let best = -Infinity;
-  for (let i = first; i < bins - 1; i++) {
+  for (let i = first; i <= last; i++) {
     if (db[i] > best) {
       best = db[i];
       k = i;

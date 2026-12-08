@@ -12,7 +12,7 @@ import { drawRta, stepRta } from "./rta";
 import { drawScope, stepScope } from "./scope";
 import { drawWaterfall, stepWaterfall } from "./waterfall";
 
-export { createDisplayState, type DisplayState, type Surfaces } from "./canvas";
+export { createDisplayState, restMotion, type DisplayState, type Surfaces } from "./canvas";
 
 interface Display {
   /** Read the analysers (while playing), advance, draw. True while still settling. */

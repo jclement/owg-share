@@ -116,6 +116,14 @@ describe("peakFrequency", () => {
     expect(Math.round(peakFrequency(db, RATE, 40)!.hz)).toBe(Math.round(100 * 23.4375));
     expect(peakFrequency(new Float32Array(1024).fill(-Infinity), RATE)).toBeNull();
   });
+
+  it("ignores everything above maxHz, however loud", () => {
+    const db = new Float32Array(1024).fill(-120);
+    db[43] = -20; // ~1 kHz
+    db[939] = -3; // ~22 kHz, above the plot
+    expect(Math.round(peakFrequency(db, RATE, 20, 20000)!.hz / 100)).toBe(10);
+    expect(Math.round(peakFrequency(db, RATE, 20)!.hz / 1000)).toBe(22);
+  });
 });
 
 describe("formatHz / formatDb", () => {

@@ -3,7 +3,7 @@ import { Pause, Play, Square, Volume1, Volume2, VolumeX } from "lucide-react";
 import { audioContextClass, buildAudioGraph, type AudioGraph } from "../lib/audioGraph";
 import { browserStorage, displayMode, loadDisplayMode, nextDisplayMode, saveDisplayMode, type DisplayModeId } from "../lib/displayModes";
 import { formatClock } from "../lib/vu";
-import { createDisplayState, drawDisplay, stepDisplay, type Surfaces } from "./retro/displays";
+import { createDisplayState, drawDisplay, restMotion, stepDisplay, type Surfaces } from "./retro/displays";
 import "./RetroPlayer.css";
 
 /**
@@ -290,6 +290,9 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   /** Step to the next display (a tap on the LCD), remember it, and name it. */
   const cycleDisplay = () => {
     const next = nextDisplayMode(modeRef.current);
+    // The new display starts from rest, never from levels it held when it
+    // was last shown (playing, it rises to the signal within a few frames).
+    restMotion(meterState.current);
     modeRef.current = next;
     setMode(next);
     saveDisplayMode(browserStorage(), next);

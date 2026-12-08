@@ -49,7 +49,8 @@ export function stepRta(surfaces: Surfaces, input: StepInput, s: DisplayState): 
         peak[i] = Math.max(v, peak[i] - (FALL_DB_PER_S * input.dt) / 1000);
       }
     }
-    const p = peakFrequency(db, input.sampleRate, MIN_HZ);
+    // Only what the plot shows: a louder tone above 20 kHz is not the peak.
+    const p = peakFrequency(db, input.sampleRate, MIN_HZ, topHz(input.sampleRate));
     s.rtaReadout = p ? { hz: p.hz, db: analyserToDbfs(p.db) } : null;
   } else {
     s.rtaKey = "";

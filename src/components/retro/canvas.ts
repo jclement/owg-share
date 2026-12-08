@@ -178,6 +178,20 @@ export function createDisplayState(): DisplayState {
   };
 }
 
+/**
+ * Drop the moving parts (meter levels, peak caps, needles, lamps) back to
+ * rest. A display that is not showing is not stepped, so without this it
+ * would come back showing the levels it had when it was left.
+ */
+export function restMotion(s: DisplayState): void {
+  s.levels = [0, 0];
+  s.peaks = [{ value: 0, at: 0 }, { value: 0, at: 0 }];
+  s.bands = s.bands.map(() => 0);
+  s.caps = s.caps.map(() => ({ value: 0, at: 0 }));
+  s.needles = [0, 0];
+  s.lamps = [-Infinity, -Infinity];
+}
+
 /** Read both channels' time-domain samples into the state's buffers. */
 export function readStereo(graph: AudioGraph, s: DisplayState): [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>] {
   const n = graph.left.fftSize;
