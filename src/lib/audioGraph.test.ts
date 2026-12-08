@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { AudioGraphError, audioContextClass, buildAudioGraph } from "./audioGraph";
+import { audioContextClass, buildAudioGraph } from "./audioGraph";
 
 function fakeNode(extra: Record<string, unknown> = {}) {
   return { connect: vi.fn(), ...extra } as Record<string, unknown> & { connect: ReturnType<typeof vi.fn> };
@@ -77,29 +77,12 @@ describe("buildAudioGraph", () => {
     }
   });
 
-  it("does not bind the element when building the rest fails", () => {
+  it("throws, without binding the element, when building the rest fails", () => {
     const { ctx, raw } = fakeContext();
     raw.createChannelSplitter.mockImplementation(() => {
       throw new Error("no splitter");
     });
-    let err: unknown;
-    try { buildAudioGraph(ctx, {} as HTMLMediaElement, 1); } catch (e) { err = e; }
-    expect(err).toBeInstanceOf(AudioGraphError);
-    expect((err as AudioGraphError).bound).toBe(false);
+    expect(() => buildAudioGraph(ctx, {} as HTMLMediaElement, 1)).toThrow("no splitter");
     expect(raw.createMediaElementSource).not.toHaveBeenCalled();
-  });
-
-  it("reports an unbound failure when the browser refuses the element", () => {
-    const { ctx, raw } = fakeContext();
-    raw.createMediaElementSource.mockImplementation(() => {
-      throw new DOMException("already connected", "InvalidStateError");
-    });
-    expect(() => buildAudioGraph(ctx, {} as HTMLMediaElement, 1)).toThrow(expect.objectContaining({ bound: false }));
-  });
-
-  it("reports a bound failure when wiring the bound element fails", () => {
-    const { ctx, raw } = fakeContext();
-    raw.createMediaElementSource.mockImplementation(() => ({ connect: vi.fn(() => { throw new Error("connect failed"); }) }) as never);
-    expect(() => buildAudioGraph(ctx, {} as HTMLMediaElement, 1)).toThrow(expect.objectContaining({ bound: true }));
   });
 });

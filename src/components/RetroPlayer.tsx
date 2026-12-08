@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Pause, Play, Square, Volume1, Volume2, VolumeX } from "lucide-react";
-import { AudioGraphError, audioContextClass, buildAudioGraph, type AudioGraph } from "../lib/audioGraph";
+import { audioContextClass, buildAudioGraph, type AudioGraph } from "../lib/audioGraph";
 import { ballistics, blockLevel, dbToMeter, formatClock, spectrumBands, stepPeak, toDb, type PeakHold } from "../lib/vu";
 import "./RetroPlayer.css";
 
@@ -14,6 +14,18 @@ import "./RetroPlayer.css";
  * routed through the analysers. Without Web Audio the native controls are
  * shown instead. The meter loop runs only while there is something to draw
  * and the page is visible, and the context is closed on unmount.
+ *
+ * Every Play press is one attempt, and it ends in exactly one of three ways:
+ *
+ *   context runs     -> unrouted: route the (already playing) element
+ *                       routed:   play the element
+ *   context stuck,   -> hand playback to a fresh native <audio>, playing,
+ *   or routing fails     at the same position, for good
+ *   Pause/Stop/Play  -> the attempt is dropped: nothing happens when the
+ *   again, unmount      context settles
+ *
+ * There is no in-between "deck without meters" mode: the deck's volume works
+ * only through the graph on iOS, so a deck that cannot route is not offered.
  */
 
 interface RetroPlayerProps {
@@ -21,8 +33,6 @@ interface RetroPlayerProps {
   title: string;
   contentType?: string;
 }
-
-type MeterMode = "idle" | "live" | "off";
 
 /** How long a resume may stay pending before the context counts as stuck. */
 const RESUME_TIMEOUT_MS = 1500;
@@ -141,14 +151,18 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   const [duration, setDuration] = useState(NaN);
   const [volume, setVolume] = useState(0.8);
   const [showRemaining, setShowRemaining] = useState(false);
-  const [meterMode, setMeterMode] = useState<MeterMode>("idle");
+  const [metersLive, setMetersLive] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [scrollTitle, setScrollTitle] = useState(false);
-  // Set when the routed element can no longer be heard (the graph broke after
-  // binding it, or the context will not run again): a fresh native element
-  // takes over from the same position.
-  const [native, setNative] = useState<{ at: number; play: boolean } | null>(null);
+  // Set once Web Audio has failed (the context will not run, or the graph
+  // could not be built): a fresh native element takes over from the same
+  // position.
+  const [native, setNative] = useState<{ at: number } | null>(null);
   const nativeRef = useRef(false);
+  // The Play press whose outcome is still awaited. Pause, Stop and a newer
+  // Play bump it, so a context that settles later changes nothing. (Unmount
+  // clears ctxRef, which already silences a pending wake.)
+  const pressRef = useRef(0);
 
   // --- Meter loop -------------------------------------------------------
 
@@ -247,8 +261,11 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
 
   // --- Web Audio, built on the first Play press --------------------------
 
-  /** Give up on Web Audio for good: hand playback to a fresh native element. */
-  const fallBackToNative = useCallback((play: boolean) => {
+  /**
+   * Give up on Web Audio for good: a fresh native element takes over, playing,
+   * from the same position. Only a live Play press gets here.
+   */
+  const fallBackToNative = useCallback(() => {
     if (nativeRef.current) return;
     nativeRef.current = true;
     const el = audioRef.current;
@@ -259,63 +276,48 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
     const ctx = ctxRef.current;
     ctxRef.current = null;
     if (ctx && ctx.state !== "closed") ctx.close().catch(() => {});
-    setNative({ at: Number.isFinite(at) ? at : 0, play });
+    setNative({ at: Number.isFinite(at) ? at : 0 });
   }, [stopLoop]);
-
-  const attachGraph = useCallback(() => {
-    const ctx = ctxRef.current;
-    const el = audioRef.current;
-    if (graphRef.current || !ctx || !el || ctx.state !== "running") return;
-    try {
-      graphRef.current = buildAudioGraph(ctx, el, el.volume);
-      el.volume = 1; // the graph's gain node is the volume from here (iOS ignores element volume)
-      setMeterMode("live");
-      startLoop();
-    } catch (e) {
-      if (e instanceof AudioGraphError && e.bound) {
-        // The element is bound to a broken graph and would play silently.
-        fallBackToNative(!el.paused);
-      } else {
-        // The element was not rerouted: it plays as before, without meters.
-        setMeterMode("off");
-      }
-    }
-  }, [startLoop, fallBackToNative]);
 
   /**
    * Create or wake the context. Called only from a user gesture (iOS Safari).
-   * onRunning runs once the context is running; if it will not run (resume
-   * rejected, or still not running after a moment) onStuck runs instead.
+   * then(true) once the context is running, then(false) if it will not run
+   * (resume rejected, or still not running after a moment). Called once,
+   * synchronously when the context is already running.
    */
-  const wakeAudio = useCallback((onRunning: () => void, onStuck: () => void) => {
+  const wakeAudio = useCallback((then: (running: boolean) => void) => {
     const Ctor = audioContextClass();
-    if (!Ctor) return onStuck();
+    if (!Ctor) return then(false);
+    let ctx: AudioContext;
     try {
       if (!ctxRef.current) {
-        const ctx = new Ctor();
-        ctxRef.current = ctx;
-        ctx.addEventListener("statechange", () => {
+        const made = new Ctor();
+        ctxRef.current = made;
+        made.addEventListener("statechange", () => {
           const el = audioRef.current;
           // Interrupted (a call, another app): a routed element would play
           // silently, so pause it; the next Play press resumes the context.
-          if (ctx.state !== "running" && graphRef.current && el && !el.paused) el.pause();
+          if (made.state !== "running" && graphRef.current && el && !el.paused) el.pause();
         });
       }
-      const ctx = ctxRef.current;
-      if (ctx.state === "running") return onRunning();
-      let settled = false;
-      const settle = () => {
-        if (settled || ctxRef.current !== ctx) return;
-        settled = true;
-        if (ctx.state === "running") onRunning();
-        else onStuck();
-      };
-      ctx.resume().then(settle, settle);
-      // A resume can hang (iOS keeps an interrupted context pending).
-      setTimeout(settle, RESUME_TIMEOUT_MS);
+      ctx = ctxRef.current;
     } catch {
-      onStuck();
+      return then(false);
     }
+    if (ctx.state === "running") return then(true);
+    let settled = false;
+    const settle = () => {
+      if (settled || ctxRef.current !== ctx) return;
+      settled = true;
+      then(ctx.state === "running");
+    };
+    try {
+      ctx.resume().then(settle, settle);
+    } catch {
+      return settle();
+    }
+    // A resume can hang (iOS keeps an interrupted context pending).
+    setTimeout(settle, RESUME_TIMEOUT_MS);
   }, []);
 
   useEffect(() => {
@@ -391,32 +393,50 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
 
   // --- Controls ------------------------------------------------------------
 
+  const play = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    setLoadError(false);
+    const press = ++pressRef.current;
+    const routed = graphRef.current !== null;
+    // Unrouted, the element is heard on its own: start it now, inside the
+    // gesture. Routed, it is heard only through a running context: wait.
+    if (!routed) el.play().catch(() => setPlaying(false));
+    wakeAudio((running) => {
+      if (pressRef.current !== press) return; // paused, stopped or superseded
+      if (!running) return fallBackToNative();
+      if (routed) {
+        el.play().catch(() => setPlaying(false));
+        return;
+      }
+      try {
+        graphRef.current = buildAudioGraph(ctxRef.current!, el, el.volume);
+      } catch {
+        return fallBackToNative();
+      }
+      el.volume = 1; // the graph's gain node is the volume from here (iOS ignores element volume)
+      setMetersLive(true);
+      startLoop();
+    });
+  };
+
+  /** Pause, and drop any Play press still waiting on the context. */
+  const halt = () => {
+    pressRef.current++;
+    audioRef.current?.pause();
+  };
+
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
-    if (!el.paused) {
-      el.pause();
-      return;
-    }
-    setLoadError(false);
-    if (graphRef.current) {
-      // Already routed: the element is heard only through a running context.
-      // Play once it runs; if it will not, a native element takes over.
-      wakeAudio(
-        () => { el.play().catch(() => setPlaying(false)); },
-        () => fallBackToNative(true),
-      );
-      return;
-    }
-    // Not routed yet: play now, inside the gesture; route once the context runs.
-    wakeAudio(attachGraph, () => setMeterMode("off"));
-    el.play().catch(() => setPlaying(false));
+    if (el.paused) play();
+    else halt();
   };
 
   const stop = () => {
     const el = audioRef.current;
     if (!el) return;
-    el.pause();
+    halt();
     el.currentTime = 0;
     setCurrent(0);
   };
@@ -445,8 +465,8 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   if (native) {
     return (
       <div className="w-full max-w-[680px] space-y-2">
-        <NativeAudio src={src} startAt={native.at} autoPlay={native.play} />
-        <p className="text-xs text-muted">This browser stopped the audio engine, so the meters are off. Playback continues here.</p>
+        <NativeAudio src={src} startAt={native.at} />
+        <p className="text-xs text-muted">The meters could not run in this browser, so the plain player took over. Playback continues here.</p>
       </div>
     );
   }
@@ -457,7 +477,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   const status = loadError ? "ERR" : playing ? "PLAY" : current > 0 ? "PAUSE" : "STOP";
 
   return (
-    <div className="retro-deck w-full max-w-[680px]" data-playing={playing || undefined} data-meters={meterMode}>
+    <div className="retro-deck w-full max-w-[680px]" data-playing={playing || undefined} data-meters={metersLive ? "live" : "idle"}>
       <audio ref={audioRef} src={src} preload="metadata" />
 
       <div className="retro-lcd">
@@ -482,7 +502,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
             <div className="retro-info" aria-hidden="true">
               <span>{formatLabel(contentType)}</span>
               <span>{ctxRef.current ? `${Math.round(ctxRef.current.sampleRate / 1000)} kHz` : "-- kHz"}</span>
-              <span className={meterMode === "live" ? "retro-on" : ""}>{meterMode === "off" ? "NO METER" : "L·R METER"}</span>
+              <span className={metersLive ? "retro-on" : ""}>L·R METER</span>
               <span className={playing ? "retro-on" : ""}>{status}</span>
             </div>
           </div>
@@ -542,7 +562,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
 }
 
 /** The plain player that takes over from a broken graph, at the same position. */
-function NativeAudio({ src, startAt, autoPlay }: { src: string; startAt: number; autoPlay: boolean }) {
+function NativeAudio({ src, startAt }: { src: string; startAt: number }) {
   const ref = useRef<HTMLAudioElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -550,7 +570,7 @@ function NativeAudio({ src, startAt, autoPlay }: { src: string; startAt: number;
     const start = () => {
       if (startAt > 0) el.currentTime = startAt;
       // Outside a gesture this may be refused; the controls are right there.
-      if (autoPlay) el.play().catch(() => {});
+      el.play().catch(() => {});
     };
     if (el.readyState >= 1) start();
     else el.addEventListener("loadedmetadata", start, { once: true });
