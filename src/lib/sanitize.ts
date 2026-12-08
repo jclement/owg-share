@@ -13,25 +13,80 @@ export const MARKDOWN_PURIFY_CONFIG: Config = {
   // The renderer's own copy buttons; inert without a form or event handlers.
   ADD_TAGS: ["button"],
   FORBID_TAGS: FORBIDDEN_MARKDOWN_TAGS,
-  FORBID_ATTR: ["action", "formaction", "form"],
+  // Every inline style goes. Browsers parse CSS (escapes, comments, shorthand)
+  // before applying it, so no check of the raw text can tell a harmless style
+  // from one that covers the page. The renderer's own styles come back after
+  // sanitizing, through a RendererStyles table the author cannot write to.
+  FORBID_ATTR: ["action", "formaction", "form", "style"],
 };
 
-// Inline styles that lift an element out of the document flow can cover the
-// page (a full-screen fake prompt). The renderer's own styles never use them.
-const ESCAPING_STYLE = /position\s*:\s*(fixed|absolute|sticky)/i;
+/** The attribute that marks an element whose style the renderer registered. */
+const STYLE_REF_ATTR = "data-owg-style";
 
-/** Sanitize the HTML that marked produced from shared markdown. */
-export function sanitizeMarkdownHtml(purify: DOMPurify, html: string): string {
-  purify.addHook("uponSanitizeAttribute", (_node, data) => {
-    if (data.attrName === "style" && ESCAPING_STYLE.test(data.attrValue)) {
-      data.keepAttr = false;
-    }
-  });
-  try {
-    return purify.sanitize(html, MARKDOWN_PURIFY_CONFIG);
-  } finally {
-    purify.removeHook("uponSanitizeAttribute");
+/**
+ * Styles the markdown renderer itself puts on the markup it builds (code
+ * blocks, highlighter tokens, callouts). Each one is registered under a key
+ * made from a random per-render nonce, and the markup carries only the key.
+ * Sanitizing strips every style attribute; applying the table afterwards
+ * restores exactly the styles registered here. An author who writes the
+ * marker attribute cannot guess the nonce, so their markup gets no style.
+ */
+export class RendererStyles {
+  private readonly nonce: string;
+  private readonly styles = new Map<string, string>();
+
+  constructor() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    this.nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   }
+
+  /** An attribute string (with a leading space) that gives an element `style`. */
+  attr(style: string): string {
+    const key = `${this.nonce}-${this.styles.size}`;
+    this.styles.set(key, style);
+    return ` ${STYLE_REF_ATTR}="${key}"`;
+  }
+
+  /**
+   * Move the style attributes of renderer-built HTML (such as the syntax
+   * highlighter's output) into the table. Only for HTML whose every style is
+   * the renderer's own: never for anything containing author markup.
+   */
+  adopt(trustedHtml: string): string {
+    const template = document.createElement("template");
+    template.innerHTML = trustedHtml;
+    for (const el of template.content.querySelectorAll<Element>("[style]")) {
+      const key = `${this.nonce}-${this.styles.size}`;
+      this.styles.set(key, el.getAttribute("style") ?? "");
+      el.removeAttribute("style");
+      el.setAttribute(STYLE_REF_ATTR, key);
+    }
+    return template.innerHTML;
+  }
+
+  /** Give registered elements their styles and drop every marker attribute. */
+  apply(root: Element): void {
+    for (const el of root.querySelectorAll<Element>(`[${STYLE_REF_ATTR}]`)) {
+      const style = this.styles.get(el.getAttribute(STYLE_REF_ATTR) ?? "");
+      el.removeAttribute(STYLE_REF_ATTR);
+      if (style !== undefined) el.setAttribute("style", style);
+    }
+  }
+}
+
+/**
+ * Sanitize the HTML that marked produced from shared markdown. Every inline
+ * style is removed; `styles`, when given, then restores the renderer's own.
+ */
+export function sanitizeMarkdownHtml(purify: DOMPurify, html: string, styles?: RendererStyles): string {
+  const body = purify.sanitize(html, { ...MARKDOWN_PURIFY_CONFIG, RETURN_DOM: true });
+  if (!body) return "";
+  if (styles) {
+    styles.apply(body);
+  } else {
+    for (const el of body.querySelectorAll(`[${STYLE_REF_ATTR}]`)) el.removeAttribute(STYLE_REF_ATTR);
+  }
+  return body.innerHTML;
 }
 
 /**

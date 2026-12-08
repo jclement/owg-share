@@ -14,7 +14,7 @@ import {
   File, ChevronLeft, ChevronRight, X, FileCode, ExternalLink
 } from "lucide-react";
 import { formatBytes, escapeHtml, inferLanguage } from "../../lib/format";
-import { sanitizeMarkdownHtml, sanitizeMermaidSvg, isSafeLinkUrl } from "../../lib/sanitize";
+import { sanitizeMarkdownHtml, sanitizeMermaidSvg, isSafeLinkUrl, RendererStyles } from "../../lib/sanitize";
 
 export const Route = createFileRoute("/s/$slug")({
   component: PublicViewPage,
@@ -259,6 +259,9 @@ function MarkdownRenderer({ content }: { content: string }) {
       const shikiTheme = "github-dark";
       let highlighter: Awaited<ReturnType<typeof createHighlighter>> | null = null;
 
+      // Sanitizing strips every inline style; the renderer's own styles are
+      // registered here and restored afterwards (see RendererStyles).
+      const styles = new RendererStyles();
       const renderer = new marked.Renderer();
       const wrapCode = (html: string) =>
         `<div class="code-block-wrapper">${html}<button class="copy-code-btn" title="Copy">${copySvgSmall}</button></div>`;
@@ -270,12 +273,12 @@ function MarkdownRenderer({ content }: { content: string }) {
         }
         if (highlighter && lang) {
           try {
-            return wrapCode(highlighter.codeToHtml(text, { lang, theme: shikiTheme }));
+            return wrapCode(styles.adopt(highlighter.codeToHtml(text, { lang, theme: shikiTheme })));
           } catch {
             // language not loaded, fall through
           }
         }
-        return wrapCode(`<pre style="background:#24292e;color:#e1e4e8"><code class="language-${escapeHtml(lang || "plaintext")}">${escapeHtml(text)}</code></pre>`);
+        return wrapCode(`<pre${styles.attr("background:#24292e;color:#e1e4e8")}><code class="language-${escapeHtml(lang || "plaintext")}">${escapeHtml(text)}</code></pre>`);
       };
 
       // Obsidian-style callouts: > [!type] Title
@@ -288,9 +291,14 @@ function MarkdownRenderer({ content }: { content: string }) {
           const bodyRaw = calloutMatch[3]?.trim() || "";
           const bodyHtml = bodyRaw ? marked.parse(bodyRaw, { async: false }) as string : "";
           const { icon, bg, accent, text: textColor } = calloutStyle(type, isDark);
-          return `<div class="callout" style="background:${bg};border-left:4px solid ${accent};color:${textColor};border-radius:0.5rem;padding:0.75rem 1rem;margin:0.75rem 0">
-            <div style="font-weight:600;display:flex;align-items:center;gap:0.5rem${bodyHtml ? ";margin-bottom:0.25rem" : ""}">${icon} ${escapeHtml(title)}</div>
-            ${bodyHtml ? `<div style="font-size:0.875rem;opacity:0.9">${bodyHtml}</div>` : ""}
+          // The heading is built here (title escaped), so its styles are ours;
+          // the body is author markdown and gets none of its own.
+          const heading = styles.adopt(
+            `<div style="font-weight:600;display:flex;align-items:center;gap:0.5rem${bodyHtml ? ";margin-bottom:0.25rem" : ""}">${icon} ${escapeHtml(title)}</div>`,
+          );
+          return `<div class="callout"${styles.attr(`background:${bg};border-left:4px solid ${accent};color:${textColor};border-radius:0.5rem;padding:0.75rem 1rem;margin:0.75rem 0`)}>
+            ${heading}
+            ${bodyHtml ? `<div${styles.attr("font-size:0.875rem;opacity:0.9")}>${bodyHtml}</div>` : ""}
           </div>`;
         }
         return `<blockquote>${text}</blockquote>`;
@@ -317,7 +325,7 @@ function MarkdownRenderer({ content }: { content: string }) {
 
       const raw = marked.parse(content, { renderer });
       const resolved = typeof raw === "string" ? raw : await raw;
-      setHtml(sanitizeMarkdownHtml(DOMPurify, resolved));
+      setHtml(sanitizeMarkdownHtml(DOMPurify, resolved, styles));
     })();
   }, [content, themeMode]);
 
