@@ -10,6 +10,7 @@ function buildApp() {
   const app = new Hono<App>();
   app.use("/*", requireAuth);
   app.get("/me", (c) => c.json({ userId: c.get("userId") }));
+  app.post("/me", (c) => c.json({ userId: c.get("userId") }));
   return app;
 }
 
@@ -26,7 +27,7 @@ function buildEnv(opts: { session?: object; apiKey?: { user_id: string; expires_
       })),
     })),
   };
-  return { KV, DB } as unknown as Env;
+  return { KV, DB, RP_ORIGIN: "https://share.example.com" } as unknown as Env;
 }
 
 const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} } as unknown as ExecutionContext;
@@ -34,6 +35,12 @@ const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} } a
 async function get(env: Env, headers: Record<string, string>) {
   return buildApp().fetch(new Request("http://localhost/me", { headers }), env, ctx);
 }
+
+async function post(env: Env, headers: Record<string, string>) {
+  return buildApp().fetch(new Request("http://localhost/me", { method: "POST", headers }), env, ctx);
+}
+
+const liveSession = { userId: "u1", createdAt: "", expiresAt: new Date(Date.now() + 60_000).toISOString() };
 
 describe("requireAuth", () => {
   it("accepts a live session cookie", async () => {
@@ -70,5 +77,37 @@ describe("requireAuth", () => {
     const env = buildEnv({ apiKey: { user_id: "u2", expires_at: "next tuesday", key_hash: await hashApiKey(key) } });
     const res = await get(env, { Authorization: `Bearer ${key}` });
     expect(res.status).toBe(401);
+  });
+
+  describe("cookie-authenticated writes", () => {
+    it("are allowed from the app's own origin", async () => {
+      const res = await post(buildEnv({ session: liveSession }), { Cookie: "session=good-token", Origin: "https://share.example.com" });
+      expect(res.status).toBe(200);
+    });
+
+    it("are allowed without an Origin header (not a browser page)", async () => {
+      const res = await post(buildEnv({ session: liveSession }), { Cookie: "session=good-token" });
+      expect(res.status).toBe(200);
+    });
+
+    it("are refused from another origin, including a sibling subdomain and opaque origins", async () => {
+      for (const origin of ["https://evil.example.com", "https://other.share.example.com", "null"]) {
+        const res = await post(buildEnv({ session: liveSession }), { Cookie: "session=good-token", Origin: origin });
+        expect(res.status).toBe(403);
+        expect((await res.json<any>()).error.code).toBe("FORBIDDEN_ORIGIN");
+      }
+    });
+
+    it("do not apply to reads", async () => {
+      const res = await get(buildEnv({ session: liveSession }), { Cookie: "session=good-token", Origin: "https://evil.example.com" });
+      expect(res.status).toBe(200);
+    });
+
+    it("do not apply to API keys, which are not ambient", async () => {
+      const key = "owgs_cli";
+      const env = buildEnv({ apiKey: { user_id: "u2", expires_at: null, key_hash: await hashApiKey(key) } });
+      const res = await post(env, { Authorization: `Bearer ${key}`, Origin: "https://elsewhere.example" });
+      expect(res.status).toBe(200);
+    });
   });
 });
