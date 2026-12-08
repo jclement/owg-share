@@ -20,7 +20,8 @@ vi.mock("@simplewebauthn/server", () => ({
   verifyAuthenticationResponse: (...args: unknown[]) => mockVerifyAuthenticationResponse(...args),
 }));
 
-import auth from "./auth";
+import { DatabaseSync } from "node:sqlite";
+import auth, { INSERT_FIRST_USER_SQL, INSERT_PASSKEY_FOR_USER_SQL } from "./auth";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -88,7 +89,7 @@ describe("Auth routes", () => {
       all: mockAll,
       run: mockRun,
     });
-    mockBatch.mockResolvedValue([]);
+    mockBatch.mockResolvedValue([{ meta: { changes: 1 } }, { meta: { changes: 1 } }]);
   });
 
   // =========================================================================
@@ -310,6 +311,36 @@ describe("Auth routes", () => {
       expect((await res.json<any>()).error.code).toBe("SETUP_COMPLETE");
       expect(mockVerifyRegistrationResponse).not.toHaveBeenCalled();
       expect(mockBatch).not.toHaveBeenCalled();
+    });
+
+    it("issues no session when a concurrent setup created the first user first", async () => {
+      // Both requests passed the early check; inside the batch, the guarded
+      // INSERT found a user already there and inserted nothing.
+      mockKV.get.mockResolvedValue(JSON.stringify({ challenge: "c", username: "second", firstUser: true }));
+      mockFirst.mockResolvedValue({ count: 0 });
+      mockVerifyRegistrationResponse.mockResolvedValue({
+        verified: true,
+        registrationInfo: {
+          credential: { id: "cred-2", publicKey: new Uint8Array([1]), counter: 0, transports: [] },
+          credentialDeviceType: "singleDevice",
+          credentialBackedUp: false,
+        },
+      });
+      mockBatch.mockResolvedValue([{ meta: { changes: 0 } }, { meta: { changes: 0 } }]);
+
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/auth/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "u-second", credential: {} }),
+      }), createEnv());
+
+      expect(res.status).toBe(403);
+      expect((await res.json<any>()).error.code).toBe("SETUP_COMPLETE");
+      expect(res.headers.get("Set-Cookie")).toBeNull();
+      // the guarded statement is what ran
+      expect(mockDB.prepare).toHaveBeenCalledWith(INSERT_FIRST_USER_SQL);
+      expect(mockKV.put).not.toHaveBeenCalled(); // no session stored
     });
 
     it("requires a session to finish adding a user", async () => {
@@ -537,5 +568,29 @@ describe("Auth routes", () => {
       expect(res.status).toBe(200);
       expect(body.data.loggedOut).toBe(true);
     });
+  });
+});
+
+describe("first-user SQL (run against real SQLite)", () => {
+  it("lets only one of two racing setups create a user and passkey", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE);
+      CREATE TABLE passkeys (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+        public_key BLOB, counter INTEGER, device_type TEXT, backed_up INTEGER, transports TEXT, name TEXT);
+    `);
+    const setup = (userId: string, username: string, credId: string) => {
+      const user = db.prepare(INSERT_FIRST_USER_SQL).run(userId, username) as { changes: number };
+      const passkey = db.prepare(INSERT_PASSKEY_FOR_USER_SQL)
+        .run(credId, userId, new Uint8Array([1]), 0, "singleDevice", 0, "[]", "Default passkey", userId) as { changes: number };
+      return [user.changes, passkey.changes];
+    };
+
+    // D1 runs each batch as one transaction, one after the other
+    expect(setup("u1", "alice", "cred-1")).toEqual([1, 1]);
+    expect(setup("u2", "mallory", "cred-2")).toEqual([0, 0]);
+    expect((db.prepare("SELECT id FROM users").all() as Array<{ id: string }>).map((r) => r.id)).toEqual(["u1"]);
+    expect(db.prepare("SELECT id FROM passkeys").all()).toHaveLength(1);
   });
 });
