@@ -10,7 +10,7 @@ vi.mock("../middleware/ratelimit", () => ({
 
 // We let getShareTypeData use the real implementation; it just does DB queries
 // that our mock DB will handle.
-import publicRoutes from "./public";
+import publicRoutes, { isInlineSafe } from "./public";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -134,6 +134,19 @@ async function request(
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+describe("isInlineSafe", () => {
+  it("allows media, PDF and plain text", () => {
+    for (const t of ["image/png", "image/jpeg", "video/mp4", "audio/mpeg", "application/pdf", "text/plain; charset=utf-8"]) {
+      expect(isInlineSafe(t)).toBe(true);
+    }
+  });
+  it("refuses anything that can script a page", () => {
+    for (const t of ["text/html", "TEXT/HTML; charset=utf-8", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml", "application/javascript", "application/octet-stream", ""]) {
+      expect(isInlineSafe(t)).toBe(false);
+    }
+  });
+});
 
 describe("Public routes", () => {
   let app: Hono<PublicApp>;
@@ -538,6 +551,42 @@ describe("Public routes", () => {
       expect(mockR2.get).toHaveBeenCalledWith("user-1/abc.pdf");
     });
 
+    it("never serves an uploaded HTML file inline on this origin", async () => {
+      const share = makeShare({ type: "file" });
+      const file = { filename: "evil.html", content_type: "text/html", r2_key: "user-1/evil.html" };
+      const db = createMockDB({ share, file });
+      const env = buildEnv({ DB: db, R2: createMockR2() });
+
+      const res = await request(app, "/test-slug/download?inline", env, buildExecutionCtx());
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Disposition")).toBe('attachment; filename="evil.html"');
+      expect(res.headers.get("Content-Security-Policy")).toBe("sandbox");
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    });
+
+    it("forces SVG downloads to attachment even with ?inline", async () => {
+      const share = makeShare({ type: "file" });
+      const file = { filename: "x.svg", content_type: "image/svg+xml", r2_key: "user-1/x.svg" };
+      const db = createMockDB({ share, file });
+      const env = buildEnv({ DB: db, R2: createMockR2() });
+
+      const res = await request(app, "/test-slug/download?inline", env, buildExecutionCtx());
+      expect(res.headers.get("Content-Disposition")).toBe('attachment; filename="x.svg"');
+      expect(res.headers.get("Content-Security-Policy")).toBe("sandbox");
+    });
+
+    it("serves a PDF inline when asked, without a sandbox that would block the viewer", async () => {
+      const share = makeShare({ type: "file" });
+      const file = { filename: "doc.pdf", content_type: "application/pdf", r2_key: "user-1/doc.pdf" };
+      const db = createMockDB({ share, file });
+      const env = buildEnv({ DB: db, R2: createMockR2() });
+
+      const res = await request(app, "/test-slug/download?inline", env, buildExecutionCtx());
+      expect(res.headers.get("Content-Disposition")).toBe('inline; filename="doc.pdf"');
+      expect(res.headers.get("Content-Security-Policy")).toBeNull();
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    });
+
     it("uses application/octet-stream when content_type is empty", async () => {
       const share = makeShare({ type: "file" });
       const file = { filename: "data.bin", content_type: "   ", r2_key: "user-1/data.bin" };
@@ -698,6 +747,30 @@ describe("Public routes", () => {
 
       const body = await res.json<any>();
       expect(body.error.code).toBe("EXPIRED");
+    });
+
+    it("sandboxes gallery images and forces non-raster types to download", async () => {
+      const share = makeShare({ type: "gallery" });
+      const image = { filename: "x.svg", content_type: "image/svg+xml", r2_key: "user-1/x.svg" };
+      const db = createMockDB({ share, image });
+      const env = buildEnv({ DB: db, R2: createMockR2() });
+
+      const res = await request(app, "/test-slug/image/img-1", env, buildExecutionCtx());
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Security-Policy")).toBe("sandbox");
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Content-Disposition")).toBe("attachment");
+    });
+
+    it("serves raster gallery images inline", async () => {
+      const share = makeShare({ type: "gallery" });
+      const image = { filename: "p.png", content_type: "image/png", r2_key: "user-1/p.png" };
+      const db = createMockDB({ share, image });
+      const env = buildEnv({ DB: db, R2: createMockR2() });
+
+      const res = await request(app, "/test-slug/image/img-1", env, buildExecutionCtx());
+      expect(res.headers.get("Content-Disposition")).toBe("inline");
+      expect(res.headers.get("Content-Security-Policy")).toBe("sandbox");
     });
 
     it("returns 404 when R2 object is missing for gallery image", async () => {
