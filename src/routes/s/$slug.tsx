@@ -7,6 +7,7 @@ import { FullPageSpinner, Spinner } from "../../components/ui/Spinner";
 import { Button, buttonBase, buttonVariants, buttonSizes } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { AppMark } from "../../components/AppMark";
+import { RetroPlayer } from "../../components/RetroPlayer";
 import { useAuthStatus } from "../../api/hooks";
 import { formatShortDate, formatCount } from "../../lib/format";
 import {
@@ -556,7 +557,7 @@ function FileRenderer({ data, file, encrypted, cryptoKey }: { data: ShareData; f
             <video src={previewUrl} controls className="max-w-full max-h-[75vh] rounded-[10px]" />
           )}
           {isAudio && (
-            <audio src={previewUrl} controls className="w-full" />
+            <RetroPlayer src={previewUrl} title={data.title || file.filename} contentType={file.content_type} />
           )}
           {isPdf && (
             <iframe src={previewUrl} title={file.filename} className={`${frame} h-[72vh] bg-white`} />
