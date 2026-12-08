@@ -3,6 +3,7 @@ import type { Env, Share, ShareType } from "../types";
 import { json, error, paginated } from "../lib/response";
 import { requireAuth } from "../middleware/auth";
 import { generateSlug, validateCustomSlug, type SlugType } from "../lib/slug";
+import { validateLinkUrl } from "../lib/url";
 
 type ShareApp = { Bindings: Env; Variables: { userId: string } };
 
@@ -135,7 +136,8 @@ shares.post("/links", async (c) => {
 
   if (!body.url) return error("URL is required", "VALIDATION_ERROR");
 
-  try { new URL(body.url); } catch { return error("Invalid URL", "VALIDATION_ERROR"); }
+  const urlError = validateLinkUrl(body.url);
+  if (urlError) return error(urlError, "VALIDATION_ERROR");
 
   const slug = await resolveSlug(c.env.DB, body.slug_type || "short", body.custom_slug);
   if (typeof slug !== "string") return slug;
@@ -167,7 +169,8 @@ shares.put("/links/:id", async (c) => {
   if (!share) return error("Link share not found", "NOT_FOUND", 404);
 
   if (body.url) {
-    try { new URL(body.url); } catch { return error("Invalid URL", "VALIDATION_ERROR"); }
+    const urlError = validateLinkUrl(body.url);
+    if (urlError) return error(urlError, "VALIDATION_ERROR");
   }
 
   const updates: string[] = [];

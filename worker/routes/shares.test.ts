@@ -485,6 +485,19 @@ describe("shares routes", () => {
       expect(body.error.message).toBe("Invalid URL");
     });
 
+    it("returns 400 for a javascript: URL", async () => {
+      const res = await req(app, "/api/shares/links", env, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "javascript:alert(document.cookie)" }),
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json<any>();
+      expect(body.error.code).toBe("VALIDATION_ERROR");
+      expect(db.batch).not.toHaveBeenCalled();
+    });
+
     it("creates a link share with title and comment", async () => {
       db.responses.set("FROM shares WHERE slug", null);
 
@@ -601,6 +614,19 @@ describe("shares routes", () => {
       expect(res.status).toBe(404);
       const body = await res.json<any>();
       expect(body.error.code).toBe("NOT_FOUND");
+    });
+
+    it("refuses to change a link to a javascript: URL", async () => {
+      db.responses.set("FROM shares WHERE id", { id: "link-1" });
+
+      const res = await req(app, "/api/shares/links/link-1", env, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "javascript:alert(1)" }),
+      });
+
+      expect(res.status).toBe(400);
+      expect(db.batch).not.toHaveBeenCalled();
     });
 
     it("returns 400 for invalid URL on update", async () => {
