@@ -14,6 +14,7 @@ import {
   File, ChevronLeft, ChevronRight, X, FileCode, ExternalLink
 } from "lucide-react";
 import { formatBytes, escapeHtml, inferLanguage } from "../../lib/format";
+import { sanitizeMarkdownHtml, sanitizeMermaidSvg, isSafeLinkUrl } from "../../lib/sanitize";
 
 export const Route = createFileRoute("/s/$slug")({
   component: PublicViewPage,
@@ -49,6 +50,9 @@ function PublicViewPage() {
       const data = body.data as ShareData & { link?: { url: string } };
       // If it's a link, redirect
       if (data.type === "link" && data.link?.url) {
+        if (!isSafeLinkUrl(data.link.url)) {
+          throw new ApiError("UNSAFE_URL", "This link points to an address that cannot be opened safely.", 400);
+        }
         window.location.href = data.link.url;
         return null;
       }
@@ -222,16 +226,17 @@ function MarkdownRenderer({ content }: { content: string }) {
     // Render mermaid diagrams after HTML is set
     const mermaidEls = node.querySelectorAll<HTMLElement>(".mermaid-block");
     if (mermaidEls.length === 0) return;
-    import("mermaid").then(({ default: mermaid }) => {
+    Promise.all([import("mermaid"), import("dompurify")]).then(([{ default: mermaid }, { default: DOMPurify }]) => {
       mermaid.initialize({
         startOnLoad: false,
+        securityLevel: "strict",
         theme: themeMode === "dark" ? "dark" : "default",
         fontFamily: "inherit",
       });
       mermaidEls.forEach(async (el, i) => {
         try {
           const { svg } = await mermaid.render(`mermaid-${i}-${Date.now()}`, el.textContent || "");
-          el.innerHTML = svg;
+          el.innerHTML = sanitizeMermaidSvg(DOMPurify, svg);
           el.classList.add("mermaid-rendered");
         } catch {
           el.classList.add("mermaid-error");
@@ -310,17 +315,7 @@ function MarkdownRenderer({ content }: { content: string }) {
 
       const raw = marked.parse(content, { renderer });
       const resolved = typeof raw === "string" ? raw : await raw;
-      // Allow mermaid divs and callout styles through DOMPurify
-      DOMPurify.addHook("uponSanitizeElement", (node, data) => {
-        if (data.tagName === "div" && (node as HTMLElement).classList?.contains("mermaid-block")) {
-          data.allowedTags["div"] = true;
-        }
-      });
-      setHtml(DOMPurify.sanitize(resolved, {
-        ADD_TAGS: ["div", "button"],
-        ADD_ATTR: ["class", "style", "title"],
-      }));
-      DOMPurify.removeAllHooks();
+      setHtml(sanitizeMarkdownHtml(DOMPurify, resolved));
     })();
   }, [content, themeMode]);
 
@@ -339,7 +334,7 @@ function MarkdownRenderer({ content }: { content: string }) {
       </div>
       <div
         ref={containerRef}
-        className="prose prose-neutral dark:prose-invert max-w-none prose-headings:text-neutral-900 dark:prose-headings:text-neutral-100 prose-a:text-primary dark:prose-a:text-primary-light prose-strong:text-neutral-800 dark:prose-strong:text-neutral-200 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_pre]:p-4 prose-p:my-2 prose-headings:mt-6 prose-headings:mb-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-pre:my-3 prose-blockquote:my-3 prose-hr:my-4 [&_.mermaid-block]:flex [&_.mermaid-block]:justify-center [&_.mermaid-rendered]:bg-transparent [&_.callout]:not-prose [&_code:not(pre_code)]:bg-neutral-100 dark:[&_code:not(pre_code)]:bg-neutral-800 [&_code:not(pre_code)]:px-1.5 [&_code:not(pre_code)]:py-0.5 [&_code:not(pre_code)]:rounded [&_code:not(pre_code)]:text-sm"
+        className="[contain:paint] prose prose-neutral dark:prose-invert max-w-none prose-headings:text-neutral-900 dark:prose-headings:text-neutral-100 prose-a:text-primary dark:prose-a:text-primary-light prose-strong:text-neutral-800 dark:prose-strong:text-neutral-200 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_pre]:p-4 prose-p:my-2 prose-headings:mt-6 prose-headings:mb-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-pre:my-3 prose-blockquote:my-3 prose-hr:my-4 [&_.mermaid-block]:flex [&_.mermaid-block]:justify-center [&_.mermaid-rendered]:bg-transparent [&_.callout]:not-prose [&_code:not(pre_code)]:bg-neutral-100 dark:[&_code:not(pre_code)]:bg-neutral-800 [&_code:not(pre_code)]:px-1.5 [&_code:not(pre_code)]:py-0.5 [&_code:not(pre_code)]:rounded [&_code:not(pre_code)]:text-sm"
         dangerouslySetInnerHTML={{ __html: html }}
       />
     </div>

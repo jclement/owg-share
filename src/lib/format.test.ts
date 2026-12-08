@@ -70,7 +70,12 @@ describe("escapeHtml", () => {
   });
 
   it("escapes all special characters together", () => {
-    expect(escapeHtml("<a href=\"#\">R&D</a>")).toBe("&lt;a href=\"#\"&gt;R&amp;D&lt;/a&gt;");
+    expect(escapeHtml("<a href=\"#\">R&D</a>")).toBe("&lt;a href=&quot;#&quot;&gt;R&amp;D&lt;/a&gt;");
+  });
+
+  it("escapes quotes so text cannot leave an attribute value", () => {
+    expect(escapeHtml(`x" style="position:fixed`)).toBe("x&quot; style=&quot;position:fixed");
+    expect(escapeHtml("it's")).toBe("it&#39;s");
   });
 
   it("returns empty string unchanged", () => {
