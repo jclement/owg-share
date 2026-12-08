@@ -6,6 +6,7 @@ import upload from "./routes/upload";
 import publicRoutes from "./routes/public";
 import passkeys from "./routes/passkeys";
 import apikeys from "./routes/apikeys";
+import { cleanupExpiredShares } from "./lib/cleanup";
 
 
 type AppEnv = { Bindings: Env };
@@ -42,39 +43,3 @@ export default {
     ctx.waitUntil(cleanupExpiredShares(env));
   },
 } satisfies ExportedHandler<Env>;
-
-async function cleanupExpiredShares(env: Env) {
-  // Find expired shares and shares that exceeded max_hits
-  const expired = await env.DB.prepare(
-    "SELECT id, type FROM shares WHERE (expires_at IS NOT NULL AND expires_at < datetime('now')) OR (max_hits IS NOT NULL AND hits >= max_hits)"
-  ).all<{ id: string; type: string }>();
-
-  if (expired.results.length === 0) return;
-
-  // Delete R2 objects for file and gallery shares
-  for (const share of expired.results) {
-    if (share.type === "file") {
-      const fileData = await env.DB.prepare(
-        "SELECT r2_key FROM file_shares WHERE share_id = ?"
-      ).bind(share.id).first<{ r2_key: string }>();
-      if (fileData) await env.R2.delete(fileData.r2_key);
-    } else if (share.type === "gallery") {
-      const gallery = await env.DB.prepare(
-        "SELECT id FROM gallery_shares WHERE share_id = ?"
-      ).bind(share.id).first<{ id: string }>();
-      if (gallery) {
-        const images = await env.DB.prepare(
-          "SELECT r2_key FROM gallery_images WHERE gallery_id = ?"
-        ).bind(gallery.id).all<{ r2_key: string }>();
-        await Promise.all(images.results.map((img) => env.R2.delete(img.r2_key)));
-      }
-    }
-  }
-
-  // Batch delete DB rows
-  const ids = expired.results.map((s) => s.id);
-  const placeholders = ids.map(() => "?").join(",");
-  await env.DB.prepare(`DELETE FROM shares WHERE id IN (${placeholders})`)
-    .bind(...ids)
-    .run();
-}
