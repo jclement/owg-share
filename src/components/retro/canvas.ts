@@ -179,8 +179,8 @@ export function createDisplayState(): DisplayState {
 }
 
 /**
- * Drop the moving parts (meter levels, peak caps, needles, lamps) back to
- * rest. A display that is not showing is not stepped, so without this it
+ * Drop the moving parts (meter levels, peak caps, needles, lamps, the
+ * analyser's peak hold) back to rest. A display that is not showing is not stepped, so without this it
  * would come back showing the levels it had when it was left.
  */
 export function restMotion(s: DisplayState): void {
@@ -190,6 +190,8 @@ export function restMotion(s: DisplayState): void {
   s.caps = s.caps.map(() => ({ value: 0, at: 0 }));
   s.needles = [0, 0];
   s.lamps = [-Infinity, -Infinity];
+  // The analyser rebuilds its peak-hold buffer when its key is empty.
+  s.rtaKey = "";
 }
 
 /** Read both channels' time-domain samples into the state's buffers. */

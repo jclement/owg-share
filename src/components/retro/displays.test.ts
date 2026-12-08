@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { AudioGraph } from "../../lib/audioGraph";
 import { DISPLAY_MODES } from "../../lib/displayModes";
-import { createDisplayState, drawDisplay, stepDisplay, type Surfaces } from "./displays";
+import { createDisplayState, drawDisplay, restMotion, stepDisplay, type Surfaces } from "./displays";
 
 /** A 2D context that accepts everything and records what was called. */
 function fakeContext() {
@@ -178,6 +178,17 @@ describe("displays", () => {
     stepDisplay("rta", surfaces, input(f.graph, true), s);
     expect(s.rtaReadout!.hz).toBeGreaterThan(990);
     expect(s.rtaReadout!.hz).toBeLessThan(1030);
+  });
+
+  it("analyser: its peak hold does not survive leaving the display", () => {
+    const f = fakeGraph();
+    const s = createDisplayState();
+    stepDisplay("rta", surfaces, input(f.graph, true), s);
+    const loud = Math.max(...s.rtaPeak!);
+    restMotion(s);
+    f.spectrum.getFloatFrequencyData.mockImplementation((out: Float32Array) => out.fill(-110));
+    stepDisplay("rta", surfaces, input(f.graph, true, 1016), s);
+    expect(Math.max(...s.rtaPeak!)).toBeLessThan(loud - 40);
   });
 
   it("VU: after Stop, the loop runs until the PEAK lamp is drawn out", () => {

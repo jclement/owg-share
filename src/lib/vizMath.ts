@@ -83,7 +83,9 @@ export function peakFrequency(db: ArrayLike<number>, sampleRate: number, minHz =
   const a = db[k - 1];
   const c = db[k + 1];
   let p = 0;
-  if (Number.isFinite(a) && Number.isFinite(c)) {
+  // A neighbour outside the range may not pull the answer out of it.
+  const inside = (k - 1) * hzPerBin >= minHz && (k + 1) * hzPerBin <= maxHz;
+  if (inside && Number.isFinite(a) && Number.isFinite(c)) {
     const den = a - 2 * best + c;
     if (den < 0) p = Math.max(-0.5, Math.min(0.5, (0.5 * (a - c)) / den));
   }

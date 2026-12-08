@@ -124,6 +124,16 @@ describe("peakFrequency", () => {
     expect(Math.round(peakFrequency(db, RATE, 20, 20000)!.hz / 100)).toBe(10);
     expect(Math.round(peakFrequency(db, RATE, 20)!.hz / 1000)).toBe(22);
   });
+
+  it("stays inside the range when the peak is its last bin", () => {
+    const db = new Float32Array(1024).fill(-120);
+    db[852] = -70;
+    db[853] = -30; // 19,992 Hz
+    db[854] = -25; // above 20 kHz
+    const p = peakFrequency(db, RATE, 20, 20000)!;
+    expect(p.hz).toBeLessThanOrEqual(20000);
+    expect(p.db).toBe(-30);
+  });
 });
 
 describe("formatHz / formatDb", () => {
