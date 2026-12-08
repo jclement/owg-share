@@ -12,7 +12,7 @@
     "lint": "eslint src/ worker/",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test:e2e": "playwright test"
   },
   "dependencies": {

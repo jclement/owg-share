@@ -100,7 +100,7 @@ describe("Auth routes", () => {
 
       const app = createApp();
       const res = await app.fetch(makeRequest("/auth/status"), createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -114,7 +114,7 @@ describe("Auth routes", () => {
 
       const app = createApp();
       const res = await app.fetch(makeRequest("/auth/status"), createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(body.data.authenticated).toBe(false);
       expect(body.data.needsSetup).toBe(false);
@@ -142,7 +142,7 @@ describe("Auth routes", () => {
         headers: { Cookie: "session=valid-token-123" },
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(body.data.authenticated).toBe(true);
       expect(body.data.user.username).toBe("testuser");
@@ -163,7 +163,7 @@ describe("Auth routes", () => {
         headers: { Cookie: "session=expired-token" },
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(body.data.authenticated).toBe(false);
     });
@@ -190,7 +190,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ username: "newuser" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.challenge).toBe("test-challenge-abc");
@@ -206,7 +206,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ username: "" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("VALIDATION_ERROR");
@@ -222,7 +222,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ username: "seconduser" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(401);
       expect(body.error.code).toBe("UNAUTHORIZED");
@@ -240,7 +240,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ username: "taken" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(409);
       expect(body.error.code).toBe("USERNAME_TAKEN");
@@ -281,7 +281,7 @@ describe("Auth routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.verified).toBe(true);
@@ -301,7 +301,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ userId: "user-id", credential: {} }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("CHALLENGE_EXPIRED");
@@ -322,7 +322,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ userId: "uid", credential: {} }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("VERIFICATION_FAILED");
@@ -343,7 +343,7 @@ describe("Auth routes", () => {
       const app = createApp();
       const req = makeRequest("/auth/login/options", { method: "POST" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.challenge).toBe("login-challenge-xyz");
@@ -382,7 +382,7 @@ describe("Auth routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.verified).toBe(true);
@@ -401,7 +401,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ challengeId: "expired", credential: {} }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("CHALLENGE_EXPIRED");
@@ -421,7 +421,7 @@ describe("Auth routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(401);
       expect(body.error.code).toBe("PASSKEY_NOT_FOUND");
@@ -449,7 +449,7 @@ describe("Auth routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(401);
       expect(body.error.code).toBe("AUTH_FAILED");
@@ -467,7 +467,7 @@ describe("Auth routes", () => {
         headers: { Cookie: "session=token-to-clear" },
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.loggedOut).toBe(true);
@@ -479,7 +479,7 @@ describe("Auth routes", () => {
       const app = createApp();
       const req = makeRequest("/auth/logout", { method: "POST" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.loggedOut).toBe(true);

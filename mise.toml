@@ -43,7 +43,7 @@ depends = ["install"]
 
 [tasks.typecheck]
 description = "Type-check frontend and worker"
-run = "tsc --noEmit && wrangler types"
+run = "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json"
 depends = ["install"]
 
 [tasks."db:migrate"]

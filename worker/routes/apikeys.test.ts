@@ -96,7 +96,7 @@ describe("API Key routes", () => {
       const req = makeRequest("/apikeys");
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -116,7 +116,7 @@ describe("API Key routes", () => {
       const req = makeRequest("/apikeys");
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -139,7 +139,7 @@ describe("API Key routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(201);
       expect(body.success).toBe(true);
@@ -167,7 +167,7 @@ describe("API Key routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);
@@ -188,7 +188,7 @@ describe("API Key routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -207,7 +207,7 @@ describe("API Key routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(404);
       expect(body.success).toBe(false);

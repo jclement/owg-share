@@ -86,7 +86,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -117,7 +117,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);
@@ -137,7 +137,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(413);
       expect(body.success).toBe(false);
@@ -166,7 +166,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -191,7 +191,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);
@@ -215,7 +215,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(403);
       expect(body.success).toBe(false);
@@ -239,7 +239,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -278,7 +278,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -303,7 +303,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);
@@ -324,7 +324,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(403);
       expect(body.success).toBe(false);
@@ -358,7 +358,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -394,7 +394,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);

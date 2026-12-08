@@ -116,7 +116,7 @@ describe("Passkey routes", () => {
 
       const app = createApp();
       const res = await app.fetch(makeRequest("/passkeys"), createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -130,7 +130,7 @@ describe("Passkey routes", () => {
 
       const app = createApp();
       const res = await app.fetch(makeRequest("/passkeys"), createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(body.success).toBe(true);
       expect(body.data).toEqual([]);
@@ -151,7 +151,7 @@ describe("Passkey routes", () => {
         body: JSON.stringify({ name: "Work Laptop" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.updated).toBe(true);
@@ -166,7 +166,7 @@ describe("Passkey routes", () => {
         body: JSON.stringify({ name: "" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("VALIDATION_ERROR");
@@ -182,7 +182,7 @@ describe("Passkey routes", () => {
         body: JSON.stringify({ name: "New Name" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(404);
       expect(body.error.code).toBe("NOT_FOUND");
@@ -200,7 +200,7 @@ describe("Passkey routes", () => {
       const app = createApp();
       const req = makeRequest("/passkeys/cred-to-delete", { method: "DELETE" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.deleted).toBe(true);
@@ -212,7 +212,7 @@ describe("Passkey routes", () => {
       const app = createApp();
       const req = makeRequest("/passkeys/last-cred", { method: "DELETE" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("LAST_PASSKEY");
@@ -225,7 +225,7 @@ describe("Passkey routes", () => {
       const app = createApp();
       const req = makeRequest("/passkeys/ghost", { method: "DELETE" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(404);
       expect(body.error.code).toBe("NOT_FOUND");
@@ -248,7 +248,7 @@ describe("Passkey routes", () => {
       const app = createApp();
       const req = makeRequest("/passkeys/register/options", { method: "POST" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.challenge).toBe("new-challenge");
@@ -266,7 +266,7 @@ describe("Passkey routes", () => {
       const app = createApp();
       const req = makeRequest("/passkeys/register/options", { method: "POST" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(404);
       expect(body.error.code).toBe("NOT_FOUND");
@@ -304,7 +304,7 @@ describe("Passkey routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.verified).toBe(true);
@@ -337,7 +337,7 @@ describe("Passkey routes", () => {
         body: JSON.stringify({ credential: { id: "cred-no-name", response: {} } }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(body.data.verified).toBe(true);
       // Verify "New passkey" was used as default name
@@ -356,7 +356,7 @@ describe("Passkey routes", () => {
         body: JSON.stringify({ credential: {} }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("CHALLENGE_EXPIRED");
@@ -373,7 +373,7 @@ describe("Passkey routes", () => {
         body: JSON.stringify({ credential: {} }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("VERIFICATION_FAILED");

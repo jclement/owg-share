@@ -118,7 +118,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.success).toBe(true);
       expect(body.data).toEqual([]);
       expect(body.meta).toEqual({ total: 0, page: 1, per_page: 20 });
@@ -141,7 +141,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.success).toBe(true);
       expect(body.data).toEqual(mockShares);
       expect(body.meta.total).toBe(2);
@@ -183,7 +183,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares?page=3&per_page=10", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.meta).toEqual({ total: 50, page: 3, per_page: 10 });
     });
 
@@ -196,7 +196,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares?per_page=500", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.meta.per_page).toBe(100);
     });
   });
@@ -223,7 +223,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/share-1", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.success).toBe(true);
       expect(body.data.id).toBe("share-1");
       expect(body.data.link).toEqual({ url: "https://example.com" });
@@ -247,7 +247,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/share-md", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.markdown).toEqual({ content: "# Hello" });
     });
 
@@ -273,7 +273,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/share-code", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.code).toEqual({
         content: "console.log('hi')",
         language: "javascript",
@@ -304,7 +304,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/share-file", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.file.filename).toBe("photo.png");
     });
 
@@ -313,7 +313,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/nonexistent", env);
       expect(res.status).toBe(404);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.success).toBe(false);
       expect(body.error.code).toBe("NOT_FOUND");
     });
@@ -338,7 +338,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/share-del", env, { method: "DELETE" });
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.deleted).toBe(true);
     });
 
@@ -346,7 +346,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/nope", env, { method: "DELETE" });
       expect(res.status).toBe(404);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("NOT_FOUND");
     });
 
@@ -410,7 +410,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/stats/summary", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.total).toBe(8);
       expect(body.data.totalHits).toBe(42);
       expect(body.data.byType).toEqual({ link: 5, markdown: 3 });
@@ -427,7 +427,7 @@ describe("shares routes", () => {
       const res = await req(app, "/api/shares/stats/summary", env);
       expect(res.status).toBe(200);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.total).toBe(0);
       expect(body.data.totalHits).toBe(0);
       expect(body.data.byType).toEqual({});
@@ -450,7 +450,7 @@ describe("shares routes", () => {
 
       expect(res.status).toBe(201);
 
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.success).toBe(true);
       expect(body.data.type).toBe("link");
       expect(body.data.url).toBe("https://example.com");
@@ -467,7 +467,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
       expect(body.error.message).toBe("URL is required");
     });
@@ -480,7 +480,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
       expect(body.error.message).toBe("Invalid URL");
     });
@@ -499,7 +499,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.type).toBe("link");
       expect(db.batch).toHaveBeenCalledTimes(1);
     });
@@ -518,7 +518,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.slug).toBe("my-link");
     });
 
@@ -536,7 +536,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(409);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("SLUG_TAKEN");
     });
 
@@ -551,7 +551,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
     });
 
@@ -567,7 +567,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
     });
   });
@@ -586,7 +586,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.updated).toBe(true);
       expect(db.batch).toHaveBeenCalledTimes(1);
     });
@@ -599,7 +599,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(404);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("NOT_FOUND");
     });
 
@@ -613,7 +613,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
     });
   });
@@ -632,7 +632,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.type).toBe("markdown");
       expect(body.data.encrypted).toBe(false);
       expect(body.data.slug).toBeDefined();
@@ -647,7 +647,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
       expect(body.error.message).toBe("Content is required");
     });
@@ -660,7 +660,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
     });
 
@@ -674,7 +674,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.encrypted).toBe(true);
     });
 
@@ -692,7 +692,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.type).toBe("markdown");
     });
   });
@@ -711,7 +711,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.updated).toBe(true);
     });
 
@@ -723,7 +723,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(404);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("NOT_FOUND");
     });
   });
@@ -742,7 +742,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.type).toBe("code");
       expect(body.data.encrypted).toBe(false);
       expect(db.batch).toHaveBeenCalledTimes(1);
@@ -763,7 +763,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.type).toBe("code");
     });
 
@@ -775,7 +775,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
       expect(body.error.message).toBe("Content is required");
     });
@@ -788,7 +788,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
     });
 
@@ -802,7 +802,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.encrypted).toBe(true);
     });
   });
@@ -826,7 +826,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.updated).toBe(true);
     });
 
@@ -838,7 +838,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(404);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("NOT_FOUND");
     });
   });
@@ -862,7 +862,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.type).toBe("file");
       expect(body.data.encrypted).toBe(false);
       expect(db.batch).toHaveBeenCalledTimes(1);
@@ -881,7 +881,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(403);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("UNAUTHORIZED");
       expect(body.error.message).toBe("Invalid file reference");
     });
@@ -894,7 +894,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
       expect(body.error.message).toBe("Missing required fields");
     });
@@ -911,7 +911,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(400);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("VALIDATION_ERROR");
     });
 
@@ -931,7 +931,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.encrypted).toBe(true);
     });
   });
@@ -950,7 +950,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.updated).toBe(true);
     });
 
@@ -962,7 +962,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(404);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("NOT_FOUND");
     });
   });
@@ -981,7 +981,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.type).toBe("gallery");
       expect(body.data.galleryId).toBeDefined();
       expect(db.batch).toHaveBeenCalledTimes(1);
@@ -1013,7 +1013,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.type).toBe("gallery");
 
       // batch should be called with 2 base statements + 2 image inserts = 4
@@ -1039,7 +1039,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(403);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("UNAUTHORIZED");
     });
   });
@@ -1058,7 +1058,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.updated).toBe(true);
     });
 
@@ -1070,7 +1070,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(404);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("NOT_FOUND");
     });
   });
@@ -1100,7 +1100,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(201);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.imageIds).toHaveLength(1);
     });
 
@@ -1142,7 +1142,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(403);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.error.code).toBe("UNAUTHORIZED");
     });
   });
@@ -1161,7 +1161,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.updated).toBe(true);
     });
 
@@ -1191,7 +1191,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.deleted).toBe(true);
       expect(env.R2.delete).toHaveBeenCalledWith(`${TEST_USER_ID}/gallery/img1.jpg`);
     });
@@ -1213,7 +1213,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.deleted).toBe(true);
       // R2 should not be called since image was not found
       expect(env.R2.delete).not.toHaveBeenCalled();
@@ -1234,7 +1234,7 @@ describe("shares routes", () => {
       });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
+      const body = await res.json<any>();
       expect(body.data.reordered).toBe(true);
       expect(db.batch).toHaveBeenCalledTimes(1);
 
