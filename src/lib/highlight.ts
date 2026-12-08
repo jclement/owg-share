@@ -5,14 +5,27 @@
 // block in the document. Names Shiki does not know are dropped here; their
 // blocks fall back to plain code.
 
-/** Language names from a document's code fences, mermaid excluded. */
-export function fenceLanguages(markdown: string): string[] {
+/** The language of a fence's info string: its first word ("ts title=x" -> "ts"). */
+export function fenceLanguage(info: string | undefined): string {
+  return (info ?? "").trim().split(/\s+/)[0] ?? "";
+}
+
+interface CodeToken { type: string; lang?: string }
+interface Walker { walkTokens: (tokens: never, cb: (token: CodeToken) => void) => unknown }
+
+/**
+ * Language names of every code block Marked found in `tokens` (from
+ * marked.lexer), nested ones included, mermaid excluded. Using Marked's own
+ * tokens means tilde fences and names like objective-c are found exactly as
+ * the renderer will see them.
+ */
+export function codeLanguages(marked: Walker, tokens: unknown): string[] {
   const langs = new Set<string>();
-  const fence = /```(\w+)/g;
-  let match;
-  while ((match = fence.exec(markdown)) !== null) {
-    if (match[1] !== "mermaid") langs.add(match[1]);
-  }
+  marked.walkTokens(tokens as never, (token) => {
+    if (token.type !== "code") return;
+    const lang = fenceLanguage(token.lang);
+    if (lang && lang !== "mermaid") langs.add(lang);
+  });
   return [...langs];
 }
 
