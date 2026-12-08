@@ -158,6 +158,19 @@ describe("API Key routes", () => {
       expect(bindArgs[5]).toBeNull(); // expires_at (not provided)
     });
 
+    it("returns 400 when expires_at is not a date", async () => {
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/apikeys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "k", expires_at: "next tuesday" }),
+      }), { KV: mockKV, R2: mockR2, DB: mockDB });
+
+      expect(res.status).toBe(400);
+      expect((await res.json<any>()).error.code).toBe("VALIDATION_ERROR");
+      expect(mockBind).not.toHaveBeenCalled();
+    });
+
     it("returns 400 when name is empty", async () => {
       const app = createApp();
       const req = makeRequest("/apikeys", {

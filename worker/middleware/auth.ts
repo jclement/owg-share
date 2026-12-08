@@ -33,8 +33,13 @@ export const requireAuth = createMiddleware<AuthEnv>(async (c, next) => {
       .first<{ user_id: string; expires_at: string | null }>();
 
     if (apiKey) {
-      if (apiKey.expires_at && new Date(apiKey.expires_at) < new Date()) {
-        return error("API key expired", "API_KEY_EXPIRED", 401);
+      // Fail closed: an expiry that does not parse counts as expired, rather
+      // than as "never" (new Date("garbage") < now is false).
+      if (apiKey.expires_at) {
+        const expires = Date.parse(apiKey.expires_at);
+        if (Number.isNaN(expires) || expires < Date.now()) {
+          return error("API key expired", "API_KEY_EXPIRED", 401);
+        }
       }
 
       // Update last used (non-blocking)

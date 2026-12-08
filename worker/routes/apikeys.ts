@@ -31,6 +31,10 @@ apikeys.post("/", async (c) => {
     return error("Name is required", "VALIDATION_ERROR");
   }
 
+  if (body.expires_at && Number.isNaN(Date.parse(body.expires_at))) {
+    return error("expires_at must be a date, such as 2027-01-31T00:00:00Z", "VALIDATION_ERROR");
+  }
+
   const rawKey = generateApiKey();
   const keyHash = await hashApiKey(rawKey);
   const keyPrefix = rawKey.slice(0, 12);

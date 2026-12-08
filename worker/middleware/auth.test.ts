@@ -1,0 +1,74 @@
+import { describe, it, expect, vi } from "vitest";
+import { Hono } from "hono";
+import { requireAuth } from "./auth";
+import { hashApiKey } from "../lib/crypto";
+import type { Env } from "../types";
+
+type App = { Bindings: Env; Variables: { userId: string } };
+
+function buildApp() {
+  const app = new Hono<App>();
+  app.use("/*", requireAuth);
+  app.get("/me", (c) => c.json({ userId: c.get("userId") }));
+  return app;
+}
+
+function buildEnv(opts: { session?: object; apiKey?: { user_id: string; expires_at: string | null; key_hash: string } } = {}) {
+  const KV = {
+    get: vi.fn(async (key: string) => (key === "session:good-token" && opts.session ? JSON.stringify(opts.session) : null)),
+    delete: vi.fn(),
+  };
+  const DB = {
+    prepare: vi.fn(() => ({
+      bind: vi.fn((hash: string) => ({
+        first: vi.fn(async () => (opts.apiKey && opts.apiKey.key_hash === hash ? opts.apiKey : null)),
+        run: vi.fn(async () => ({})),
+      })),
+    })),
+  };
+  return { KV, DB } as unknown as Env;
+}
+
+const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} } as unknown as ExecutionContext;
+
+async function get(env: Env, headers: Record<string, string>) {
+  return buildApp().fetch(new Request("http://localhost/me", { headers }), env, ctx);
+}
+
+describe("requireAuth", () => {
+  it("accepts a live session cookie", async () => {
+    const env = buildEnv({ session: { userId: "u1", createdAt: "", expiresAt: new Date(Date.now() + 60_000).toISOString() } });
+    const res = await get(env, { Cookie: "session=good-token" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ userId: "u1" });
+  });
+
+  it("rejects a request with no credentials", async () => {
+    const res = await get(buildEnv(), {});
+    expect(res.status).toBe(401);
+  });
+
+  it("accepts an API key with no expiry or a future one", async () => {
+    const key = "owgs_test";
+    const key_hash = await hashApiKey(key);
+    for (const expires_at of [null, new Date(Date.now() + 60_000).toISOString()]) {
+      const res = await get(buildEnv({ apiKey: { user_id: "u2", expires_at, key_hash } }), { Authorization: `Bearer ${key}` });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it("rejects an expired API key", async () => {
+    const key = "owgs_old";
+    const env = buildEnv({ apiKey: { user_id: "u2", expires_at: "2020-01-01T00:00:00Z", key_hash: await hashApiKey(key) } });
+    const res = await get(env, { Authorization: `Bearer ${key}` });
+    expect(res.status).toBe(401);
+    expect((await res.json<any>()).error.code).toBe("API_KEY_EXPIRED");
+  });
+
+  it("treats an expiry that does not parse as expired", async () => {
+    const key = "owgs_weird";
+    const env = buildEnv({ apiKey: { user_id: "u2", expires_at: "next tuesday", key_hash: await hashApiKey(key) } });
+    const res = await get(env, { Authorization: `Bearer ${key}` });
+    expect(res.status).toBe(401);
+  });
+});
