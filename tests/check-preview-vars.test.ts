@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error plain .mjs script without type declarations
@@ -35,5 +36,29 @@ describe("checkPreviewVars", () => {
 
   it("asks for a build when there is none", () => {
     expect(checkPreviewVars(join(dist, "missing"))).toMatch(/build first/);
+  });
+
+  describe("as a command", () => {
+    // Run from a folder whose path has spaces and non-ASCII characters, which
+    // are percent-encoded in import.meta.url.
+    function runScript(distDir: string) {
+      const dir = join(dist, "check out é");
+      mkdirSync(dir, { recursive: true });
+      const script = join(dir, "check-preview-vars.mjs");
+      copyFileSync(join(__dirname, "..", "scripts", "check-preview-vars.mjs"), script);
+      return spawnSync(process.execPath, [script, distDir], { encoding: "utf8" });
+    }
+
+    it("fails a build without local WebAuthn variables", () => {
+      worker();
+      const res = runScript(dist);
+      expect(res.status).toBe(1);
+      expect(res.stderr).toMatch(/production values/);
+    });
+
+    it("passes a build with them", () => {
+      worker("RP_ID='localhost'\nRP_ORIGIN='http://localhost:5173'\n");
+      expect(runScript(dist).status).toBe(0);
+    });
   });
 });
