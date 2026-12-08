@@ -484,7 +484,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
     return (
       <div className="w-full max-w-[680px] space-y-2">
         <NativeAudio src={src} startAt={native.at} volume={native.volume} />
-        <p className="text-xs text-muted">The meters could not run in this browser, so the plain player took over. Playback continues here.</p>
+        <p className="text-xs text-muted">The meters could not run in this browser, so the plain player took over. If it is paused, press Play.</p>
       </div>
     );
   }
