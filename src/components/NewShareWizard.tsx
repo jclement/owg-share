@@ -1,25 +1,22 @@
-import { useState } from "react";
-import {
-  Link as LinkIcon, FileText, Code as CodeIcon, Upload, Images,
-  ArrowLeft, HelpCircle,
-} from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { HelpCircle, Lock, File as FileIcon, Images, Upload, X } from "lucide-react";
 import { Modal } from "./ui/Modal";
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
 import { Select } from "./ui/Select";
+import { FieldLabel } from "./ui/Field";
 import { CodeEditor } from "./ui/CodeEditor";
-import { ShareFormFields, computeExpiresAt } from "./ShareForm";
-import { ShareResult } from "./ShareResult";
+import { ExpiryField, LinkLengthField, EncryptToggle, computeExpiresAt } from "./ShareForm";
+import { ShareResult, type CreatedShare } from "./ShareResult";
 import { useToast } from "./ui/Toast";
+import { SHARE_TYPES, type ShareType } from "./shareTypes";
 import {
   useCreateLink, useCreateMarkdown, useCreateCode, useCreateFile,
   useCreateGallery, usePresignUpload,
 } from "../api/hooks";
 import { multipartUpload, MULTIPART_THRESHOLD } from "../api/client";
-import {
-  encryptText, encryptFile, generateEncryptionKey, exportKey,
-} from "../lib/crypto";
-import { useRef } from "react";
+import { encryptText, encryptFile, generateEncryptionKey, exportKey } from "../lib/crypto";
+import { formatSize, uploadContentType, describeExpiry } from "../lib/format";
 
 interface NewShareWizardProps {
   open: boolean;
@@ -27,325 +24,8 @@ interface NewShareWizardProps {
   initialFile?: File | null;
 }
 
-type ShareTypeOption = "link" | "markdown" | "code" | "file" | "gallery";
+interface GalleryItem { file: File; preview: string; caption: string }
 
-const SHARE_TYPES: Array<{
-  type: ShareTypeOption;
-  label: string;
-  description: string;
-  icon: typeof LinkIcon;
-  color: string;
-}> = [
-  { type: "link", label: "Link", description: "Shortened URL redirect", icon: LinkIcon, color: "text-blue-400 bg-blue-500/10 border-blue-500/20" },
-  { type: "markdown", label: "Markdown", description: "Rich document with formatting", icon: FileText, color: "text-green-400 bg-green-500/10 border-green-500/20" },
-  { type: "code", label: "Code", description: "Syntax-highlighted snippet", icon: CodeIcon, color: "text-yellow-400 bg-yellow-500/10 border-yellow-500/20" },
-  { type: "file", label: "File", description: "Upload any file", icon: Upload, color: "text-purple-400 bg-purple-500/10 border-purple-500/20" },
-  { type: "gallery", label: "Gallery", description: "Image gallery with lightbox", icon: Images, color: "text-pink-400 bg-pink-500/10 border-pink-500/20" },
-];
-
-export function NewShareWizard({ open, onClose, initialFile }: NewShareWizardProps) {
-  const [selectedType, setSelectedType] = useState<ShareTypeOption | null>(null);
-  const [result, setResult] = useState<{ slug: string; encrypted: boolean; key?: string } | null>(null);
-  const [preloadedFile, setPreloadedFile] = useState<File | null>(null);
-
-  // When initialFile is provided, jump straight to file mode
-  const prevInitialFile = useRef<File | null>(null);
-  if (initialFile && initialFile !== prevInitialFile.current) {
-    prevInitialFile.current = initialFile;
-    if (!selectedType && !result) {
-      setSelectedType("file");
-      setPreloadedFile(initialFile);
-    }
-  }
-
-  const handleClose = () => {
-    setSelectedType(null);
-    setResult(null);
-    setPreloadedFile(null);
-    prevInitialFile.current = null;
-    onClose();
-  };
-
-  const handleResult = (r: { slug: string; encrypted: boolean; key?: string }) => {
-    setResult(r);
-  };
-
-  const handleDone = () => {
-    setSelectedType(null);
-    setResult(null);
-    setPreloadedFile(null);
-  };
-
-  const title = result
-    ? "Share Created"
-    : selectedType
-      ? `New ${SHARE_TYPES.find((t) => t.type === selectedType)?.label}`
-      : "New Share";
-
-  const needsWideModal = selectedType === "markdown" || selectedType === "code";
-
-  return (
-    <Modal open={open} onClose={handleClose} title={title} size={needsWideModal ? "full" : "default"}>
-      {result ? (
-        <ShareResult
-          slug={result.slug}
-          encrypted={result.encrypted}
-          encryptionKey={result.key}
-          onDone={handleDone}
-        />
-      ) : !selectedType ? (
-        <TypePicker onSelect={setSelectedType} />
-      ) : (
-        <div>
-          <button
-            onClick={() => { setSelectedType(null); setPreloadedFile(null); }}
-            className="flex items-center gap-1 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 mb-4 transition-colors"
-          >
-            <ArrowLeft size={14} /> Back to types
-          </button>
-          {selectedType === "link" && <LinkForm onResult={handleResult} />}
-          {selectedType === "markdown" && <MarkdownForm onResult={handleResult} />}
-          {selectedType === "code" && <CodeForm onResult={handleResult} />}
-          {selectedType === "file" && <FileForm onResult={handleResult} initialFile={preloadedFile} />}
-          {selectedType === "gallery" && <GalleryForm onResult={handleResult} />}
-        </div>
-      )}
-    </Modal>
-  );
-}
-
-function TypePicker({ onSelect }: { onSelect: (type: ShareTypeOption) => void }) {
-  return (
-    <div className="space-y-2">
-      <p className="text-sm text-neutral-500 mb-4">What do you want to share?</p>
-      {SHARE_TYPES.map((st) => (
-        <button
-          key={st.type}
-          onClick={() => onSelect(st.type)}
-          className={`w-full flex items-center gap-4 p-4 rounded-lg border transition-all hover:scale-[1.01] ${st.color}`}
-        >
-          <st.icon size={24} />
-          <div className="text-left">
-            <div className="font-medium text-neutral-900 dark:text-neutral-100">{st.label}</div>
-            <div className="text-sm text-neutral-500 dark:text-neutral-400">{st.description}</div>
-          </div>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-// -- Shared form hook for common fields --
-function useCommonFields() {
-  const [title, setTitle] = useState("");
-  const [comment, setComment] = useState("");
-  const [encrypted, setEncrypted] = useState(false);
-  const [slugType, setSlugType] = useState("short");
-  const [customSlug, setCustomSlug] = useState("");
-  const [expiresAt, setExpiresAt] = useState("90d");
-  const [maxHits, setMaxHits] = useState("");
-
-  const formProps = {
-    title, setTitle, comment, setComment, encrypted, setEncrypted,
-    slugType, setSlugType, customSlug, setCustomSlug,
-    expiresAt, setExpiresAt, maxHits, setMaxHits,
-  };
-
-  const commonData = () => ({
-    title: title.trim() || undefined,
-    comment: comment.trim() || undefined,
-    slug_type: encrypted ? "encrypted" : slugType,
-    custom_slug: slugType === "custom" ? customSlug : undefined,
-    expires_at: computeExpiresAt(expiresAt),
-    max_hits: maxHits ? parseInt(maxHits) : undefined,
-  });
-
-  return { formProps, commonData, encrypted };
-}
-
-// -- Link Form --
-function LinkForm({ onResult }: { onResult: (r: { slug: string; encrypted: boolean; key?: string }) => void }) {
-  const [url, setUrl] = useState("");
-  const { formProps, commonData } = useCommonFields();
-  const createLink = useCreateLink();
-  const { toast } = useToast();
-
-  const handleSubmit = () => {
-    if (!url.trim()) { toast("error", "URL is required"); return; }
-    createLink.mutate(
-      { url: url.trim(), ...commonData() },
-      {
-        onSuccess: (data) => { onResult({ slug: data.slug, encrypted: false }); toast("success", "Link created!"); },
-        onError: (e) => toast("error", e.message),
-      }
-    );
-  };
-
-  return (
-    <div className="space-y-4">
-      <Input label="URL" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" autoFocus type="url" />
-      <ShareFormFields showEncrypt={false} {...formProps} />
-      <Button onClick={handleSubmit} loading={createLink.isPending} className="w-full">Create Link</Button>
-    </div>
-  );
-}
-
-// -- Markdown Form --
-function MarkdownForm({ onResult }: { onResult: (r: { slug: string; encrypted: boolean; key?: string }) => void }) {
-  const [content, setContent] = useState("");
-  const { formProps, commonData, encrypted } = useCommonFields();
-  const createMarkdown = useCreateMarkdown();
-  const { toast } = useToast();
-
-  // Default slug type to long for markdown
-  if (formProps.slugType === "short") formProps.setSlugType("long");
-
-  const handleSubmit = async () => {
-    if (!content.trim()) { toast("error", "Content is required"); return; }
-
-    let finalContent = content;
-    let encryptionKeyStr: string | undefined;
-
-    if (encrypted) {
-      const key = await generateEncryptionKey();
-      encryptionKeyStr = await exportKey(key);
-      finalContent = await encryptText(content, key);
-    }
-
-    createMarkdown.mutate(
-      { content: finalContent, encrypted, ...commonData() },
-      {
-        onSuccess: (data) => { onResult({ slug: data.slug, encrypted: data.encrypted, key: encryptionKeyStr }); toast("success", "Document created!"); },
-        onError: (e) => toast("error", e.message),
-      }
-    );
-  };
-
-  const [showSyntaxGuide, setShowSyntaxGuide] = useState(false);
-
-  return (
-    <div className="space-y-4">
-      <div>
-        <div className="flex items-center justify-between mb-1">
-          <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">Content</label>
-          <button
-            type="button"
-            onClick={() => setShowSyntaxGuide(true)}
-            className="flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 transition-colors"
-          >
-            <HelpCircle size={14} /> Syntax Guide
-          </button>
-        </div>
-        <CodeEditor
-          value={content}
-          onChange={setContent}
-          language="markdown"
-          placeholder="# Hello World\n\nWrite your markdown here..."
-          minHeight="350px"
-        />
-      </div>
-      <ShareFormFields {...formProps} />
-      <Button onClick={handleSubmit} loading={createMarkdown.isPending} className="w-full">Create Document</Button>
-      <MarkdownSyntaxGuide open={showSyntaxGuide} onClose={() => setShowSyntaxGuide(false)} />
-    </div>
-  );
-}
-
-function MarkdownSyntaxGuide({ open, onClose }: { open: boolean; onClose: () => void }) {
-  return (
-    <Modal open={open} onClose={onClose} title="Markdown Syntax Guide" size="wide">
-      <div className="space-y-6 text-sm text-neutral-700 dark:text-neutral-300">
-        <Section title="Basic Formatting">
-          <Row syntax="**bold**" result="bold" />
-          <Row syntax="*italic*" result="italic" />
-          <Row syntax="~~strikethrough~~" result="strikethrough" />
-          <Row syntax="`inline code`" result="inline code" />
-          <Row syntax="[link text](url)" result="link" />
-          <Row syntax="![alt](image-url)" result="image" />
-        </Section>
-
-        <Section title="Headings">
-          <Code>{`# Heading 1\n## Heading 2\n### Heading 3`}</Code>
-        </Section>
-
-        <Section title="Lists">
-          <Code>{`- Unordered item\n- Another item\n  - Nested item\n\n1. Ordered item\n2. Another item`}</Code>
-        </Section>
-
-        <Section title="Code Blocks">
-          <Code>{`\`\`\`javascript\nconst x = 42;\nconsole.log(x);\n\`\`\``}</Code>
-          <p className="text-xs text-neutral-500 mt-1">Supports syntax highlighting for most languages.</p>
-        </Section>
-
-        <Section title="Tables">
-          <Code>{`| Header | Header |\n|--------|--------|\n| Cell   | Cell   |\n| Cell   | Cell   |`}</Code>
-        </Section>
-
-        <Section title="Blockquotes">
-          <Code>{`> This is a blockquote\n> with multiple lines`}</Code>
-        </Section>
-
-        <Section title="Horizontal Rule">
-          <Code>---</Code>
-        </Section>
-
-        <Section title="Task Lists">
-          <Code>{`- [ ] Unchecked\n- [x] Checked`}</Code>
-        </Section>
-
-        <Section title="Callouts">
-          <p className="text-xs text-neutral-500 mb-2">
-            Obsidian-style callouts using blockquote syntax. Supported types:
-          </p>
-          <Code>{`> [!info] Title\n> Callout body text here.\n\n> [!warning] Be careful\n> This is a warning callout.\n\n> [!tip]\n> Title is optional.`}</Code>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {["info", "tip", "warning", "danger", "caution", "note", "abstract", "summary", "success", "question", "failure", "bug", "example", "quote"].map((type) => (
-              <span key={type} className="px-2 py-0.5 text-xs rounded bg-neutral-100 dark:bg-neutral-800 font-mono">
-                {type}
-              </span>
-            ))}
-          </div>
-        </Section>
-
-        <Section title="Mermaid Diagrams">
-          <Code>{`\`\`\`mermaid\ngraph LR\n  A --> B --> C\n\`\`\``}</Code>
-          <p className="text-xs text-neutral-500 mt-1">Renders flowcharts, sequence diagrams, and more.</p>
-        </Section>
-
-        <Section title="Math (LaTeX)">
-          <Code>{`Inline: $E = mc^2$\n\nBlock:\n$$\n\\sum_{i=1}^{n} x_i\n$$`}</Code>
-        </Section>
-      </div>
-    </Modal>
-  );
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200 mb-2">{title}</h3>
-      {children}
-    </div>
-  );
-}
-
-function Row({ syntax, result }: { syntax: string; result: string }) {
-  return (
-    <div className="flex items-center gap-3 py-0.5">
-      <code className="text-xs font-mono bg-neutral-100 dark:bg-neutral-800 px-1.5 py-0.5 rounded">{syntax}</code>
-      <span className="text-xs text-neutral-500">&rarr;</span>
-      <span className="text-xs">{result}</span>
-    </div>
-  );
-}
-
-function Code({ children }: { children: string }) {
-  return (
-    <pre className="text-xs font-mono bg-neutral-100 dark:bg-neutral-800 rounded-lg p-3 overflow-x-auto whitespace-pre">{children}</pre>
-  );
-}
-
-// -- Code Form --
 const LANGUAGES = [
   { value: "", label: "Auto-detect" },
   { value: "javascript", label: "JavaScript" }, { value: "typescript", label: "TypeScript" },
@@ -362,305 +42,556 @@ const LANGUAGES = [
   { value: "plaintext", label: "Plain Text" },
 ];
 
-function CodeForm({ onResult }: { onResult: (r: { slug: string; encrypted: boolean; key?: string }) => void }) {
-  const [content, setContent] = useState("");
+/** A link to a site gets a short slug by default; content gets a long one. */
+const defaultSlugType = (type: ShareType) => (type === "link" ? "short" : "long");
+
+/**
+ * New share: a modal with every option on one screen (vault-wizard). The
+ * type picker sits on top; switching type keeps the common fields.
+ */
+export function NewShareWizard({ open, onClose, initialFile }: NewShareWizardProps) {
+  const [type, setType] = useState<ShareType>("link");
+  const [result, setResult] = useState<CreatedShare | null>(null);
+
+  // Common fields
+  const [title, setTitle] = useState("");
+  const [comment, setComment] = useState("");
+  const [encryptedChoice, setEncrypted] = useState(false);
+  const [slugType, setSlugType] = useState("short");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [customSlug, setCustomSlug] = useState("");
+  const [expiresAt, setExpiresAt] = useState("90d");
+  const [maxHits, setMaxHits] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  // Per-type content
+  const [url, setUrl] = useState("");
+  const [markdown, setMarkdown] = useState("");
+  const [code, setCode] = useState("");
   const [language, setLanguage] = useState("");
   const [filename, setFilename] = useState("");
-  const { formProps, commonData, encrypted } = useCommonFields();
+  const [file, setFile] = useState<File | null>(null);
+  const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [showSyntaxGuide, setShowSyntaxGuide] = useState(false);
+
+  const createLink = useCreateLink();
+  const createMarkdown = useCreateMarkdown();
   const createCode = useCreateCode();
+  const createFile = useCreateFile();
+  const createGallery = useCreateGallery();
+  const presignUpload = usePresignUpload();
   const { toast } = useToast();
 
-  if (formProps.slugType === "short") formProps.setSlugType("long");
+  const canEncrypt = type !== "link";
+  const encrypted = canEncrypt && encryptedChoice;
 
-  const handleSubmit = async () => {
-    if (!content.trim()) { toast("error", "Content is required"); return; }
-
-    let finalContent = content;
-    let encryptionKeyStr: string | undefined;
-
-    if (encrypted) {
-      const key = await generateEncryptionKey();
-      encryptionKeyStr = await exportKey(key);
-      finalContent = await encryptText(content, key);
-    }
-
-    createCode.mutate(
-      { content: finalContent, language: language || undefined, filename: filename.trim() || undefined, encrypted, ...commonData() },
-      {
-        onSuccess: (data) => { onResult({ slug: data.slug, encrypted: data.encrypted, key: encryptionKeyStr }); toast("success", "Snippet created!"); },
-        onError: (e) => toast("error", e.message),
-      }
-    );
+  const reset = () => {
+    setType("link"); setResult(null);
+    setTitle(""); setComment(""); setEncrypted(false); setSlugType("short"); setSlugTouched(false);
+    setCustomSlug(""); setExpiresAt("90d"); setMaxHits(""); setMoreOpen(false);
+    setUrl(""); setMarkdown(""); setCode(""); setLanguage(""); setFilename(""); setFile(null);
+    setGallery((g) => { g.forEach((i) => URL.revokeObjectURL(i.preview)); return []; });
+    setBusy(false); setProgress(null);
   };
 
+  // A dropped file opens the dialog on the File type.
+  useEffect(() => {
+    if (open && initialFile) {
+      setType("file");
+      setFile(initialFile);
+      if (!slugTouched) setSlugType("long");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialFile]);
+
+  const close = () => {
+    if (busy) return;
+    reset();
+    onClose();
+  };
+
+  const chooseType = (t: ShareType) => {
+    setType(t);
+    if (!slugTouched) setSlugType(defaultSlugType(t));
+  };
+
+  const common = () => ({
+    title: title.trim() || undefined,
+    comment: comment.trim() || undefined,
+    slug_type: encrypted ? "encrypted" : slugType,
+    custom_slug: !encrypted && slugType === "custom" ? customSlug : undefined,
+    expires_at: computeExpiresAt(expiresAt),
+    max_hits: maxHits ? parseInt(maxHits) : undefined,
+  });
+
+  const finish = (slug: string, wasEncrypted: boolean, key: string | undefined, fallbackTitle: string, message: string) => {
+    setResult({
+      slug,
+      encrypted: wasEncrypted,
+      key,
+      title: title.trim() || fallbackTitle,
+      expiresLabel: expiresAt ? describeExpiry(computeExpiresAt(expiresAt) ?? null).label : null,
+    });
+    toast("success", message);
+  };
+
+  const uploadOne = async (data: ArrayBuffer, name: string, contentType: string, onFraction?: (f: number) => void) => {
+    if (data.byteLength > MULTIPART_THRESHOLD) {
+      return multipartUpload(data, name, contentType, onFraction);
+    }
+    const { uploadId, r2Key } = await presignUpload.mutateAsync({ filename: name, contentType, size: data.byteLength });
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onFraction?.(e.loaded / e.total); };
+      xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Failed to upload ${name}`)));
+      xhr.onerror = () => reject(new Error(`Failed to upload ${name}`));
+      xhr.open("PUT", `/api/upload/file/${uploadId}`);
+      xhr.withCredentials = true;
+      xhr.send(data);
+    });
+    return r2Key;
+  };
+
+  const submit = async () => {
+    if (busy) return;
+    if (!encrypted && slugType === "custom" && !customSlug.trim()) { toast("error", "Enter the custom link"); return; }
+    try {
+      setBusy(true);
+      switch (type) {
+        case "link": {
+          if (!url.trim()) { toast("error", "Enter the URL to share"); return; }
+          const data = await createLink.mutateAsync({ url: url.trim(), ...common() });
+          finish(data.slug, false, undefined, url.trim(), "Link created");
+          return;
+        }
+        case "markdown": {
+          if (!markdown.trim()) { toast("error", "Write something to share"); return; }
+          let content = markdown;
+          let key: string | undefined;
+          if (encrypted) {
+            const k = await generateEncryptionKey();
+            key = await exportKey(k);
+            content = await encryptText(markdown, k);
+          }
+          const data = await createMarkdown.mutateAsync({ content, encrypted, ...common() });
+          finish(data.slug, data.encrypted, key, firstHeading(markdown) || "Markdown", "Document created");
+          return;
+        }
+        case "code": {
+          if (!code.trim()) { toast("error", "Paste the code to share"); return; }
+          let content = code;
+          let key: string | undefined;
+          if (encrypted) {
+            const k = await generateEncryptionKey();
+            key = await exportKey(k);
+            content = await encryptText(code, k);
+          }
+          const data = await createCode.mutateAsync({
+            content, language: language || undefined, filename: filename.trim() || undefined, encrypted, ...common(),
+          });
+          finish(data.slug, data.encrypted, key, filename.trim() || "Code snippet", "Snippet created");
+          return;
+        }
+        case "file": {
+          if (!file) { toast("error", "Choose a file"); return; }
+          if (file.size > 1024 * 1024 * 1024) { toast("error", "File too large (max 1 GB)"); return; }
+          setProgress(0);
+          let data = await file.arrayBuffer();
+          let key: string | undefined;
+          if (encrypted) {
+            setProgress(5);
+            const k = await generateEncryptionKey();
+            key = await exportKey(k);
+            data = await encryptFile(data, k);
+            setProgress(15);
+          }
+          const contentType = encrypted ? "application/octet-stream" : uploadContentType(file.type);
+          setProgress(20);
+          const r2Key = await uploadOne(data, file.name, contentType, (f) => setProgress(20 + Math.round(f * 70)));
+          setProgress(90);
+          const share = await createFile.mutateAsync({
+            filename: file.name, content_type: uploadContentType(file.type), size: file.size,
+            r2_key: r2Key, encrypted, ...common(),
+          });
+          setProgress(100);
+          finish(share.slug, share.encrypted, key, file.name, "File uploaded");
+          return;
+        }
+        case "gallery": {
+          if (gallery.length === 0) { toast("error", "Add at least one image"); return; }
+          setProgress(0);
+          let k: CryptoKey | undefined;
+          let key: string | undefined;
+          if (encrypted) {
+            k = await generateEncryptionKey();
+            key = await exportKey(k);
+          }
+          const images: Array<{ filename: string; content_type: string; size: number; r2_key: string; caption?: string }> = [];
+          for (let i = 0; i < gallery.length; i++) {
+            const { file: img, caption } = gallery[i];
+            let data = await img.arrayBuffer();
+            if (k) data = await encryptFile(data, k);
+            const r2Key = await uploadOne(data, img.name, encrypted ? "application/octet-stream" : img.type);
+            images.push({ filename: img.name, content_type: img.type, size: img.size, r2_key: r2Key, caption: caption || undefined });
+            setProgress(Math.round(((i + 1) / gallery.length) * 90));
+          }
+          const share = await createGallery.mutateAsync({ encrypted, images, ...common() });
+          setProgress(100);
+          finish(share.slug, share.encrypted, key, `${gallery.length} ${gallery.length === 1 ? "image" : "images"}`, "Gallery created");
+          return;
+        }
+      }
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : "Something went wrong");
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  const uploads = type === "file" || type === "gallery";
+  const submitLabel = encrypted
+    ? uploads ? "Encrypt and upload" : "Encrypt and create"
+    : { link: "Create link", markdown: "Create document", code: "Create snippet", file: "Upload and share", gallery: "Upload gallery" }[type];
+  const wide = type === "markdown" || type === "code";
+
+  if (result) {
+    return (
+      <Modal open={open} onClose={close} title="Share created" size="medium">
+        <ShareResult share={result} onDone={() => reset()} />
+      </Modal>
+    );
+  }
+
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-4">
-        <Select label="Language" value={language} onChange={(e) => setLanguage(e.target.value)} options={LANGUAGES} />
-        <Input label="Filename" value={filename} onChange={(e) => setFilename(e.target.value)} placeholder="main.ts" />
-      </div>
-      <div>
-        <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">Code</label>
-        <CodeEditor
-          key={language}
-          value={content}
-          onChange={setContent}
-          language={language || "javascript"}
-          placeholder="// paste your code here"
-          minHeight="400px"
-        />
-      </div>
-      <ShareFormFields {...formProps} />
-      <Button onClick={handleSubmit} loading={createCode.isPending} className="w-full">Create Snippet</Button>
+    <>
+      <Modal
+        open={open}
+        onClose={close}
+        title="New share"
+        size={wide ? "full" : "medium"}
+        dismissOnEscape={!wide && !busy}
+        footer={
+          <div>
+            {progress !== null && (
+              <div className="mb-3 flex items-center gap-3" aria-live="polite">
+                <div className="flex-1 h-1.5 bg-surface-2 rounded-full overflow-hidden">
+                  <div className={`h-full rounded-full transition-all duration-300 ${encrypted ? "bg-enc" : "bg-accent"}`} style={{ width: `${progress}%` }} />
+                </div>
+                <span className="text-xs font-mono text-muted tabular-nums w-9 text-right">{progress}%</span>
+              </div>
+            )}
+            <div className="flex items-center gap-3">
+              <LinkPreview encrypted={encrypted} slugType={slugType} customSlug={customSlug} />
+              <Button variant="ghost" onClick={close} disabled={busy} className="max-sm:!hidden">Cancel</Button>
+              <Button onClick={submit} loading={busy} className="flex-1 sm:flex-none h-12 sm:h-10 text-[15px] sm:text-sm">
+                {encrypted && !busy && <Lock size={15} />} {submitLabel}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-[18px]">
+          <TypePicker value={type} onChange={chooseType} disabled={busy} />
+
+          {type === "link" && (
+            <Input label="URL" type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" autoFocus />
+          )}
+
+          {type === "markdown" && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <FieldLabel>Content</FieldLabel>
+                <button type="button" onClick={() => setShowSyntaxGuide(true)} className="-mt-1.5 flex items-center gap-1 text-xs text-muted hover:text-fg cursor-pointer">
+                  <HelpCircle size={13} /> Syntax guide
+                </button>
+              </div>
+              <CodeEditor value={markdown} onChange={setMarkdown} language="markdown" placeholder={"# Hello\n\nWrite your markdown here..."} minHeight="320px" />
+            </div>
+          )}
+
+          {type === "code" && (
+            <>
+              <div className="grid grid-cols-2 gap-3.5">
+                <Select label="Language" value={language} onChange={(e) => setLanguage(e.target.value)} options={LANGUAGES} />
+                <Input label="Filename" hint="optional" value={filename} onChange={(e) => setFilename(e.target.value)} placeholder="main.ts" className="font-mono" />
+              </div>
+              <div>
+                <FieldLabel>Code</FieldLabel>
+                <CodeEditor key={language} value={code} onChange={setCode} language={language || "javascript"} placeholder="// paste your code here" minHeight="340px" />
+              </div>
+            </>
+          )}
+
+          {type === "file" && <FilePicker file={file} onFile={setFile} disabled={busy} />}
+          {type === "gallery" && <GalleryPicker items={gallery} setItems={setGallery} disabled={busy} />}
+
+          <Input label="Title" hint="optional" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={titlePlaceholder(type, file, filename)} />
+
+          <ExpiryField value={expiresAt} onChange={setExpiresAt} />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-[18px] sm:gap-3.5">
+            <Input label="Max views" type="number" inputMode="numeric" min="1" value={maxHits} onChange={(e) => setMaxHits(e.target.value)} placeholder="Unlimited" />
+            <div className={moreOpen ? "" : "hidden sm:block"}>
+              <LinkLengthField
+                encrypted={encrypted}
+                slugType={slugType}
+                setSlugType={(v) => { setSlugType(v); setSlugTouched(true); }}
+                customSlug={customSlug}
+                setCustomSlug={setCustomSlug}
+              />
+            </div>
+          </div>
+
+          <div className={moreOpen ? "" : "hidden sm:block"}>
+            <Input label="Notes" hint="private" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Only you can see this" />
+          </div>
+
+          {canEncrypt && <EncryptToggle encrypted={encrypted} setEncrypted={setEncrypted} uploads={uploads} />}
+
+          {!moreOpen && (
+            <button type="button" onClick={() => setMoreOpen(true)} className="sm:hidden text-sm text-accent cursor-pointer">
+              More options: {encrypted ? "notes, link length (fixed)" : "link length, notes"}
+            </button>
+          )}
+        </div>
+      </Modal>
+      <MarkdownSyntaxGuide open={showSyntaxGuide} onClose={() => setShowSyntaxGuide(false)} />
+    </>
+  );
+}
+
+function firstHeading(md: string): string | null {
+  const m = md.match(/^#{1,3}\s+(.+)$/m);
+  return m ? m[1].trim().slice(0, 120) : null;
+}
+
+function titlePlaceholder(type: ShareType, file: File | null, filename: string): string {
+  if (type === "file" && file) return file.name;
+  if (type === "code" && filename) return filename;
+  return "Untitled";
+}
+
+/**
+ * The five types as one row of compact tiles, icon over label. At 390px each
+ * tile is about 70px wide, so the row fits without clipping (vault-phone-new
+ * clipped five wide buttons in a single scrolling row).
+ */
+function TypePicker({ value, onChange, disabled }: { value: ShareType; onChange: (t: ShareType) => void; disabled?: boolean }) {
+  return (
+    <div role="radiogroup" aria-label="Share type" className="grid grid-cols-5 gap-1.5 sm:gap-2">
+      {SHARE_TYPES.map((t) => {
+        const on = t.type === value;
+        return (
+          <button
+            key={t.type}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            disabled={disabled}
+            onClick={() => onChange(t.type)}
+            className={`min-w-0 h-[60px] sm:h-16 flex flex-col items-center justify-center gap-1.5 rounded-[10px] border text-[11.5px] tracking-[-0.01em] sm:tracking-normal sm:text-[13px] transition-colors cursor-pointer disabled:cursor-not-allowed ${
+              on ? "border-accent bg-surface-2 text-fg" : "border-line text-muted hover:text-fg hover:bg-surface-2/60"
+            }`}
+          >
+            <t.icon size={17} strokeWidth={1.75} aria-hidden="true" />
+            <span className="max-w-full truncate px-0.5">{t.label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-// -- File Form --
-import { formatSize, uploadContentType } from "../lib/format";
-
-function FileForm({ onResult, initialFile }: { onResult: (r: { slug: string; encrypted: boolean; key?: string }) => void; initialFile?: File | null }) {
-  const [file, setFile] = useState<File | null>(initialFile || null);
-  const [uploading, setUploading] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [dragOver, setDragOver] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const { formProps, commonData, encrypted } = useCommonFields();
-  const presignUpload = usePresignUpload();
-  const createFile = useCreateFile();
-  const { toast } = useToast();
-
-  if (formProps.slugType === "short") formProps.setSlugType("long");
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    const dropped = e.dataTransfer.files[0];
-    if (dropped) setFile(dropped);
-  };
-
-  const handleSubmit = async () => {
-    if (!file) { toast("error", "Select a file"); return; }
-    if (file.size > 1024 * 1024 * 1024) { toast("error", "File too large (max 1GB)"); return; }
-
-    setUploading(true);
-    setProgress(0);
-    try {
-      let fileData = await file.arrayBuffer();
-      let encryptionKeyStr: string | undefined;
-
-      if (encrypted) {
-        setProgress(5);
-        const key = await generateEncryptionKey();
-        encryptionKeyStr = await exportKey(key);
-        fileData = await encryptFile(fileData, key);
-        setProgress(15);
-      }
-
-      const contentType = encrypted ? "application/octet-stream" : uploadContentType(file.type);
-      let r2Key: string;
-
-      if (fileData.byteLength > MULTIPART_THRESHOLD) {
-        // Multipart chunked upload for large files
-        setProgress(20);
-        r2Key = await multipartUpload(fileData, file.name, contentType, (fraction) => {
-          setProgress(20 + Math.round(fraction * 70));
-        });
-      } else {
-        // Single upload for small files
-        const { uploadId, r2Key: key } = await presignUpload.mutateAsync({
-          filename: file.name, contentType, size: fileData.byteLength,
-        });
-        r2Key = key;
-        setProgress(20);
-
-        await new Promise<void>((resolve, reject) => {
-          const xhr = new XMLHttpRequest();
-          xhr.upload.onprogress = (e) => {
-            if (e.lengthComputable) setProgress(20 + Math.round((e.loaded / e.total) * 70));
-          };
-          xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("Upload failed")));
-          xhr.onerror = () => reject(new Error("Upload failed"));
-          xhr.open("PUT", `/api/upload/file/${uploadId}`);
-          xhr.withCredentials = true;
-          xhr.send(fileData);
-        });
-      }
-      setProgress(90);
-
-      const shareData = await createFile.mutateAsync({
-        filename: file.name, content_type: uploadContentType(file.type), size: file.size,
-        r2_key: r2Key, encrypted, ...commonData(),
-      });
-      setProgress(100);
-      onResult({ slug: shareData.slug, encrypted: shareData.encrypted, key: encryptionKeyStr });
-      toast("success", "File uploaded!");
-    } catch (e) {
-      toast("error", e instanceof Error ? e.message : "Upload failed");
-    } finally {
-      setUploading(false);
-    }
-  };
-
+function LinkPreview({ encrypted, slugType, customSlug }: { encrypted: boolean; slugType: string; customSlug: string }) {
+  const slug = encrypted
+    ? "••••••••…#key=•••"
+    : slugType === "custom"
+      ? customSlug.trim() || "your-link"
+      : slugType === "long" ? "••••••••…" : "••••••••";
   return (
-    <div className="space-y-4">
-      <div
-        className={`border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors ${
-          dragOver ? "border-primary bg-primary/5" : "border-neutral-300 dark:border-neutral-700 hover:border-neutral-400 dark:hover:border-neutral-600"
-        }`}
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={handleDrop}
-        onClick={() => fileInput.current?.click()}
-      >
-        <input ref={fileInput} type="file" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-        <Upload size={28} className="mx-auto mb-2 text-neutral-500" />
-        {file ? (
-          <div>
-            <div className="font-medium text-neutral-800 dark:text-neutral-200">{file.name}</div>
-            <div className="text-sm text-neutral-500">{formatSize(file.size)}</div>
+    <span className="hidden sm:block flex-1 min-w-0 truncate font-mono text-xs text-muted" title="What the link will look like">
+      {window.location.host}/s/{slug}
+    </span>
+  );
+}
+
+function FilePicker({ file, onFile, disabled }: { file: File | null; onFile: (f: File | null) => void; disabled?: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  return (
+    <div
+      className={`flex items-center gap-3.5 p-3.5 rounded-xl border border-dashed transition-colors ${over ? "border-accent bg-surface-2" : "border-line bg-bg/40"}`}
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setOver(false); const f = e.dataTransfer.files[0]; if (f) onFile(f); }}
+    >
+      <input ref={input} type="file" className="hidden" onChange={(e) => onFile(e.target.files?.[0] || null)} />
+      <span className="w-11 h-11 rounded-[10px] bg-surface-2 text-muted inline-flex items-center justify-center shrink-0">
+        {file ? <FileIcon size={20} strokeWidth={1.75} /> : <Upload size={20} strokeWidth={1.75} />}
+      </span>
+      {file ? (
+        <button type="button" disabled={disabled} onClick={() => input.current?.click()} className="flex-1 min-w-0 text-left sm:pointer-events-none">
+          <div className="text-sm font-medium truncate">{file.name}</div>
+          <div className="font-mono text-xs text-muted truncate mt-0.5">
+            <span className="hidden sm:inline">{file.type || "application/octet-stream"} · </span>{formatSize(file.size)}
+            <span className="sm:hidden"> · tap to replace</span>
           </div>
-        ) : (
-          <div>
-            <div className="text-neutral-600 dark:text-neutral-300 text-sm">Drop a file here or click to browse</div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-600 mt-1">Max 1GB</div>
-          </div>
-        )}
-      </div>
-      {uploading && (
-        <div className="space-y-1">
-          <div className="h-2 bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
-            <div className="h-full bg-primary transition-all duration-300 rounded-full" style={{ width: `${progress}%` }} />
-          </div>
-          <div className="text-xs text-neutral-500 text-center">{progress}%</div>
+        </button>
+      ) : (
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-medium">Drop a file here</div>
+          <div className="text-xs text-muted mt-0.5">Any type, up to 1 GB</div>
         </div>
       )}
-      <ShareFormFields {...formProps} />
-      <Button onClick={handleSubmit} loading={uploading} className="w-full">Upload & Share</Button>
+      <Button variant="secondary" size="sm" onClick={() => input.current?.click()} disabled={disabled} className={file ? "max-sm:!hidden" : ""}>
+        {file ? "Replace" : "Choose file"}
+      </Button>
     </div>
   );
 }
 
-// -- Gallery Form --
-interface FileWithPreview { file: File; preview: string; caption: string; }
-
-function GalleryForm({ onResult }: { onResult: (r: { slug: string; encrypted: boolean; key?: string }) => void }) {
-  const [files, setFiles] = useState<FileWithPreview[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const { formProps, commonData, encrypted } = useCommonFields();
-  const presignUpload = usePresignUpload();
-  const createGallery = useCreateGallery();
-  const { toast } = useToast();
-
-  if (formProps.slugType === "short") formProps.setSlugType("long");
-
-  const addFiles = (newFiles: FileList) => {
-    const imageFiles = Array.from(newFiles).filter((f) => f.type.startsWith("image/"));
-    const withPreviews = imageFiles.map((file) => ({
-      file, preview: URL.createObjectURL(file), caption: "",
-    }));
-    setFiles((prev) => [...prev, ...withPreviews].slice(0, 50));
+function GalleryPicker({ items, setItems, disabled }: { items: GalleryItem[]; setItems: React.Dispatch<React.SetStateAction<GalleryItem[]>>; disabled?: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  const add = (list: FileList) => {
+    const images = Array.from(list).filter((f) => f.type.startsWith("image/"));
+    setItems((prev) => [...prev, ...images.map((file) => ({ file, preview: URL.createObjectURL(file), caption: "" }))].slice(0, 50));
   };
-
-  const removeFile = (index: number) => {
-    setFiles((prev) => {
-      URL.revokeObjectURL(prev[index].preview);
-      return prev.filter((_, i) => i !== index);
-    });
-  };
-
-  const handleSubmit = async () => {
-    if (files.length === 0) { toast("error", "Add at least one image"); return; }
-    setUploading(true);
-    setProgress(0);
-    try {
-      let encryptionKeyStr: string | undefined;
-      let encKey: CryptoKey | undefined;
-      if (encrypted) {
-        encKey = await generateEncryptionKey();
-        encryptionKeyStr = await exportKey(encKey);
-      }
-
-      const uploadedImages: Array<{ filename: string; content_type: string; size: number; r2_key: string; caption?: string }> = [];
-
-      for (let i = 0; i < files.length; i++) {
-        const { file, caption } = files[i];
-        let fileData = await file.arrayBuffer();
-        if (encKey) fileData = await encryptFile(fileData, encKey);
-
-        const contentType = encrypted ? "application/octet-stream" : file.type;
-        let r2Key: string;
-
-        if (fileData.byteLength > MULTIPART_THRESHOLD) {
-          r2Key = await multipartUpload(fileData, file.name, contentType);
-        } else {
-          const { uploadId, r2Key: key } = await presignUpload.mutateAsync({
-            filename: file.name, contentType, size: fileData.byteLength,
-          });
-          r2Key = key;
-          const res = await fetch(`/api/upload/file/${uploadId}`, {
-            method: "PUT", body: fileData, credentials: "same-origin",
-          });
-          if (!res.ok) throw new Error(`Failed to upload ${file.name}`);
-        }
-
-        uploadedImages.push({
-          filename: file.name, content_type: file.type, size: file.size,
-          r2_key: r2Key, caption: caption || undefined,
-        });
-        setProgress(Math.round(((i + 1) / files.length) * 90));
-      }
-
-      const shareData = await createGallery.mutateAsync({
-        encrypted, images: uploadedImages, ...commonData(),
-      });
-      setProgress(100);
-      onResult({ slug: shareData.slug, encrypted: shareData.encrypted, key: encryptionKeyStr });
-      toast("success", "Gallery created!");
-    } catch (e) {
-      toast("error", e instanceof Error ? e.message : "Upload failed");
-    } finally {
-      setUploading(false);
-    }
-  };
-
+  const remove = (i: number) => setItems((prev) => {
+    URL.revokeObjectURL(prev[i].preview);
+    return prev.filter((_, j) => j !== i);
+  });
   return (
-    <div className="space-y-4">
-      <div
-        className="border-2 border-dashed border-neutral-300 dark:border-neutral-700 rounded-lg p-6 text-center cursor-pointer hover:border-neutral-400 dark:hover:border-neutral-600 transition-colors"
-        onClick={() => fileInput.current?.click()}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files) addFiles(e.dataTransfer.files); }}
-      >
-        <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { if (e.target.files) addFiles(e.target.files); }} />
-        <Images size={28} className="mx-auto mb-2 text-neutral-500" />
-        <div className="text-neutral-600 dark:text-neutral-300 text-sm">Drop images here or click to browse</div>
-        <div className="text-xs text-neutral-500 dark:text-neutral-600 mt-1">Max 50 images</div>
+    <div
+      className="rounded-xl border border-dashed border-line bg-bg/40 p-3.5"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer.files) add(e.dataTransfer.files); }}
+    >
+      <input ref={input} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
+      <div className="flex items-center gap-3.5">
+        <span className="w-11 h-11 rounded-[10px] bg-surface-2 text-muted inline-flex items-center justify-center shrink-0">
+          <Images size={20} strokeWidth={1.75} />
+        </span>
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-medium">{items.length ? `${items.length} ${items.length === 1 ? "image" : "images"}` : "Drop images here"}</div>
+          <div className="text-xs text-muted mt-0.5">Up to 50 images</div>
+        </div>
+        <Button variant="secondary" size="sm" onClick={() => input.current?.click()} disabled={disabled || items.length >= 50}>
+          Add images
+        </Button>
       </div>
-      {files.length > 0 && (
-        <div className="grid grid-cols-4 gap-2">
-          {files.map((f, i) => (
-            <div key={i} className="relative group">
-              <img src={f.preview} alt={f.file.name} className="w-full h-20 object-cover rounded-lg" />
-              <button onClick={() => removeFile(i)} className="absolute top-1 right-1 p-0.5 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity">
-                <span className="sr-only">Remove</span>&times;
+      {items.length > 0 && (
+        <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 mt-3.5">
+          {items.map((item, i) => (
+            <div key={item.preview} className="relative group aspect-square">
+              <img src={item.preview} alt={item.file.name} className="w-full h-full object-cover rounded-lg border border-line" />
+              <button
+                type="button"
+                onClick={() => remove(i)}
+                disabled={disabled}
+                aria-label={`Remove ${item.file.name}`}
+                className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 text-white inline-flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+              >
+                <X size={13} />
               </button>
             </div>
           ))}
         </div>
       )}
-      {uploading && (
-        <div className="space-y-1">
-          <div className="h-2 bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
-            <div className="h-full bg-primary transition-all rounded-full" style={{ width: `${progress}%` }} />
-          </div>
-          <div className="text-xs text-neutral-500 text-center">{progress}%</div>
-        </div>
-      )}
-      <ShareFormFields {...formProps} />
-      <Button onClick={handleSubmit} loading={uploading} className="w-full">Create Gallery</Button>
     </div>
+  );
+}
+
+function MarkdownSyntaxGuide({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Modal open={open} onClose={onClose} title="Markdown syntax" size="wide">
+      <div className="space-y-6 text-sm">
+        <Section title="Basic formatting">
+          <Row syntax="**bold**" result="bold" />
+          <Row syntax="*italic*" result="italic" />
+          <Row syntax="~~strikethrough~~" result="strikethrough" />
+          <Row syntax="`inline code`" result="inline code" />
+          <Row syntax="[link text](url)" result="link" />
+          <Row syntax="![alt](image-url)" result="image" />
+        </Section>
+
+        <Section title="Headings">
+          <Code>{`# Heading 1\n## Heading 2\n### Heading 3`}</Code>
+        </Section>
+
+        <Section title="Lists">
+          <Code>{`- Unordered item\n- Another item\n  - Nested item\n\n1. Ordered item\n2. Another item`}</Code>
+        </Section>
+
+        <Section title="Code blocks">
+          <Code>{`\`\`\`javascript\nconst x = 42;\nconsole.log(x);\n\`\`\``}</Code>
+          <p className="text-xs text-muted mt-1.5">Supports syntax highlighting for most languages.</p>
+        </Section>
+
+        <Section title="Tables">
+          <Code>{`| Header | Header |\n|--------|--------|\n| Cell   | Cell   |\n| Cell   | Cell   |`}</Code>
+        </Section>
+
+        <Section title="Blockquotes">
+          <Code>{`> This is a blockquote\n> with multiple lines`}</Code>
+        </Section>
+
+        <Section title="Horizontal rule">
+          <Code>---</Code>
+        </Section>
+
+        <Section title="Task lists">
+          <Code>{`- [ ] Unchecked\n- [x] Checked`}</Code>
+        </Section>
+
+        <Section title="Callouts">
+          <p className="text-xs text-muted mb-2">
+            Obsidian-style callouts using blockquote syntax. Supported types:
+          </p>
+          <Code>{`> [!info] Title\n> Callout body text here.\n\n> [!warning] Be careful\n> This is a warning callout.\n\n> [!tip]\n> Title is optional.`}</Code>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {["info", "tip", "warning", "danger", "caution", "note", "abstract", "summary", "success", "question", "failure", "bug", "example", "quote"].map((t) => (
+              <span key={t} className="px-2 py-0.5 text-xs rounded-md bg-surface-2 font-mono">{t}</span>
+            ))}
+          </div>
+        </Section>
+
+        <Section title="Mermaid diagrams">
+          <Code>{`\`\`\`mermaid\ngraph LR\n  A --> B --> C\n\`\`\``}</Code>
+          <p className="text-xs text-muted mt-1.5">Renders flowcharts, sequence diagrams, and more.</p>
+        </Section>
+
+        <Section title="Math (LaTeX)">
+          <Code>{`Inline: $E = mc^2$\n\nBlock:\n$$\n\\sum_{i=1}^{n} x_i\n$$`}</Code>
+        </Section>
+      </div>
+    </Modal>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <h3 className="text-[13px] font-semibold mb-2">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+function Row({ syntax, result }: { syntax: string; result: string }) {
+  return (
+    <div className="flex items-center gap-3 py-0.5">
+      <code className="text-xs font-mono bg-surface-2 px-1.5 py-0.5 rounded">{syntax}</code>
+      <span className="text-xs text-muted">&rarr;</span>
+      <span className="text-xs">{result}</span>
+    </div>
+  );
+}
+
+function Code({ children }: { children: string }) {
+  return (
+    <pre className="text-xs font-mono bg-surface-2 rounded-lg p-3 overflow-x-auto whitespace-pre">{children}</pre>
   );
 }
