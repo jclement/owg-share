@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { formatBytes, escapeHtml, inferLanguage } from "../../lib/format";
 import { sanitizeMarkdownHtml, sanitizeMermaidSvg, isSafeLinkUrl, RendererStyles } from "../../lib/sanitize";
+import { fenceLanguages, loadableLanguages, snippetLanguage } from "../../lib/highlight";
 
 export const Route = createFileRoute("/s/$slug")({
   component: PublicViewPage,
@@ -249,7 +250,7 @@ function MarkdownRenderer({ content }: { content: string }) {
 
   useEffect(() => {
     (async () => {
-      const [{ marked }, { default: DOMPurify }, { createHighlighter }] = await Promise.all([
+      const [{ marked }, { default: DOMPurify }, { createHighlighter, bundledLanguages }] = await Promise.all([
         import("marked"),
         import("dompurify"),
         import("shiki"),
@@ -304,19 +305,15 @@ function MarkdownRenderer({ content }: { content: string }) {
         return `<blockquote>${text}</blockquote>`;
       };
 
-      // Collect languages from content to load (excluding mermaid)
-      const langSet = new Set<string>();
-      const codeBlockRegex = /```(\w+)/g;
-      let match;
-      while ((match = codeBlockRegex.exec(content)) !== null) {
-        if (match[1] !== "mermaid") langSet.add(match[1]);
-      }
+      // Languages to load: only those Shiki knows, or one unknown fence
+      // makes createHighlighter throw and no block gets highlighted.
+      const langs = loadableLanguages(fenceLanguages(content), bundledLanguages);
 
-      if (langSet.size > 0) {
+      if (langs.length > 0) {
         try {
           highlighter = await createHighlighter({
             themes: [shikiTheme],
-            langs: [...langSet],
+            langs,
           });
         } catch {
           // Shiki failed to load, will use plain code blocks
@@ -408,8 +405,8 @@ function CodeRenderer({ content, language, filename, slug }: { content: string; 
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    import("shiki").then(async ({ createHighlighter }) => {
-      const lang = language || inferLanguage(filename || "") || "plaintext";
+    import("shiki").then(async ({ createHighlighter, bundledLanguages }) => {
+      const lang = snippetLanguage(language || inferLanguage(filename || "") || "text", bundledLanguages);
       try {
         const highlighter = await createHighlighter({
           themes: ["github-dark"],
