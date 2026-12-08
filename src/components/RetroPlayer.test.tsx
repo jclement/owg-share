@@ -33,6 +33,7 @@ class FakeAudioContext {
       frequencyBinCount: 1024,
       getFloatTimeDomainData: vi.fn(),
       getByteFrequencyData: vi.fn(),
+      getFloatFrequencyData: vi.fn(),
     }),
   );
   constructor() {
@@ -58,6 +59,7 @@ let pauseSpy: ReturnType<typeof vi.fn>;
 let paused = true;
 
 beforeEach(() => {
+  localStorage.clear();
   FakeAudioContext.instances = [];
   FakeAudioContext.resumeResult = "ok";
   paused = true;
@@ -500,5 +502,136 @@ describe("RetroPlayer", () => {
       seek.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(audio.currentTime).toBeCloseTo(0.4, 2);
+  });
+});
+
+describe("RetroPlayer display modes", () => {
+  const display = () => container.querySelector<HTMLButtonElement>("button.retro-viz")!;
+  const tap = async () => {
+    await act(async () => {
+      display().click();
+    });
+  };
+
+  it("the display is a labelled button that steps through every mode, back to the first", async () => {
+    await render();
+    expect(display().tagName).toBe("BUTTON");
+    expect(display().type).toBe("button");
+    expect(display().getAttribute("aria-label")).toBe("Display: Meters + spectrum. Show the next display");
+    expect(container.querySelector(".retro-meter-canvas")).not.toBeNull();
+
+    const names: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      await tap();
+      names.push(display().getAttribute("data-mode")!);
+    }
+    expect(names).toEqual(["scope", "phase", "waterfall", "rta", "vu", "meters"]);
+    expect(container.querySelector(".retro-meter-canvas")).not.toBeNull();
+  });
+
+  it("names the new mode over the display, announces it, and lets the name go", async () => {
+    vi.useFakeTimers();
+    try {
+      await render();
+      expect(container.querySelector(".retro-flash")).toBeNull();
+      await tap();
+      expect(display().getAttribute("aria-label")).toBe("Display: Stereo scope. Show the next display");
+      expect(container.querySelector(".retro-flash")!.textContent).toBe("Stereo scope");
+      expect(container.querySelector("[aria-live]")!.textContent).toBe("Display: Stereo scope");
+      expect(container.querySelector("canvas.retro-screen")).not.toBeNull();
+      expect(container.querySelector(".retro-meter-canvas")).toBeNull();
+      expect(container.querySelector(".retro-info")!.textContent).toContain("SCOPE");
+      await act(async () => { vi.advanceTimersByTime(1500); });
+      expect(container.querySelector(".retro-flash")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("remembers the mode across decks", async () => {
+    await render();
+    await tap();
+    await tap();
+    expect(localStorage.getItem("owg.retroDeck.display")).toBe("phase");
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render();
+    expect(display().getAttribute("data-mode")).toBe("phase");
+  });
+
+  it("works, and forgets, where storage is refused", async () => {
+    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    await render();
+    expect(display().getAttribute("data-mode")).toBe("meters");
+    await tap();
+    expect(display().getAttribute("data-mode")).toBe("scope");
+  });
+
+  it("changing the display neither plays nor starts Web Audio", async () => {
+    await render();
+    await tap();
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(FakeAudioContext.instances).toHaveLength(0);
+  });
+
+  it("while playing, the loop feeds only the showing display", async () => {
+    await render();
+    await press("Play");
+    const ctx = FakeAudioContext.instances[0];
+    const [left, , spectrum] = ctx.createAnalyser.mock.results.map((r) => r.value as Record<string, ReturnType<typeof vi.fn>>);
+    for (let i = 0; i < 4; i++) await tap(); // -> rta
+    expect(display().getAttribute("data-mode")).toBe("rta");
+    const raf = vi.mocked(requestAnimationFrame);
+    const frame = raf.mock.calls[raf.mock.calls.length - 1][0];
+    await act(async () => { frame(1000); });
+    expect(spectrum.getFloatFrequencyData).toHaveBeenCalled();
+    expect(spectrum.getByteFrequencyData).not.toHaveBeenCalled();
+    expect(left.getFloatTimeDomainData).not.toHaveBeenCalled();
+    expect(playSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a display shown again after Stop is at rest, not frozen at the levels it had when left", async () => {
+    // Canvases that record the colour of every rectangle they fill.
+    const fills = new WeakMap<HTMLCanvasElement, string[]>();
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement) {
+      const log: string[] = [];
+      fills.set(this, log);
+      const state: Record<string, unknown> = {};
+      return new Proxy(state, {
+        get: (t, prop: string) =>
+          prop in t ? t[prop] : prop === "fillRect" ? () => log.push(String(t.fillStyle)) : () => ({ addColorStop() {} }),
+        set: (t, prop: string, v) => ((t[prop] = v), true),
+      }) as unknown as CanvasRenderingContext2D;
+    } as unknown as HTMLCanvasElement["getContext"]);
+    const DIM = "rgba(125, 219, 176, 0.09)";
+    const meterFills = () => fills.get(container.querySelector<HTMLCanvasElement>(".retro-meter-canvas")!) ?? [];
+
+    await render();
+    await press("Play");
+    const ctx = FakeAudioContext.instances[0];
+    const [left, right] = ctx.createAnalyser.mock.results.map((r) => r.value as Record<string, ReturnType<typeof vi.fn>>);
+    for (const a of [left, right]) a.getFloatTimeDomainData.mockImplementation((out: Float32Array) => out.fill(0.5));
+    const raf = vi.mocked(requestAnimationFrame);
+    let now = 1000;
+    const runFrames = async (max: number) => {
+      for (let i = 0; i < max; i++) {
+        const before = raf.mock.calls.length;
+        const frame = raf.mock.calls[before - 1][0];
+        await act(async () => { frame((now += 16)); });
+        if (raf.mock.calls.length === before) return; // the loop came to rest
+      }
+    };
+    await runFrames(30);
+    expect(meterFills().some((c) => c !== DIM)).toBe(true); // lit while playing
+
+    await act(async () => { display().click(); }); // -> scope
+    await press("Stop");
+    await runFrames(100);
+    for (let i = 0; i < 5; i++) await act(async () => { display().click(); }); // back to the meters
+    expect(display().getAttribute("data-mode")).toBe("meters");
+    expect(meterFills().length).toBeGreaterThan(0);
+    expect(meterFills().every((c) => c === DIM)).toBe(true);
   });
 });

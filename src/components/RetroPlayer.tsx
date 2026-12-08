@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Pause, Play, Square, Volume1, Volume2, VolumeX } from "lucide-react";
 import { audioContextClass, buildAudioGraph, type AudioGraph } from "../lib/audioGraph";
-import { ballistics, blockLevel, dbToMeter, formatClock, spectrumBands, stepPeak, toDb, type PeakHold } from "../lib/vu";
+import { browserStorage, displayMode, loadDisplayMode, nextDisplayMode, saveDisplayMode, type DisplayModeId } from "../lib/displayModes";
+import { formatClock } from "../lib/vu";
+import { createDisplayState, drawDisplay, restMotion, stepDisplay, type Surfaces } from "./retro/displays";
 import "./RetroPlayer.css";
 
 /**
  * A compact hi-fi deck for shared audio: LCD clock and scrolling title, a
- * seek bar, transport keys, volume, left/right level meters and a spectrum
- * analyser fed by the real signal through Web Audio.
+ * seek bar, transport keys, volume, and a display fed by the real signal
+ * through Web Audio. Tapping the display steps through its modes (level
+ * meters and spectrum, scope, phase scope, waterfall, analyser, VU needles;
+ * see retro/displays); the choice is remembered.
  *
  * Playback never depends on Web Audio. The <audio> element plays on its own
  * until the first Play press has a running AudioContext; only then is it
@@ -42,7 +46,8 @@ interface RetroPlayerProps {
 /** How long a resume may stay pending before the context counts as stuck. */
 const RESUME_TIMEOUT_MS = 1500;
 
-const LED = { low: "#7ddbb0", mid: "#f2b84b", high: "#ff6b5a", dim: "rgba(125, 219, 176, 0.09)" };
+/** How long a new display's name shows over it. */
+const FLASH_MS = 1400;
 
 function formatLabel(contentType?: string): string {
   const sub = (contentType || "").split(";")[0].split("/")[1]?.toLowerCase() || "";
@@ -63,72 +68,6 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-/** Size a canvas's backing store to its CSS box at the device pixel ratio. */
-function fitCanvas(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
-  const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
-  }
-  const g = canvas.getContext("2d");
-  g?.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return g;
-}
-
-function ledColour(pos: number): string {
-  return pos < 0.7 ? LED.low : pos < 0.88 ? LED.mid : LED.high;
-}
-
-function drawMeters(canvas: HTMLCanvasElement, levels: [number, number], peaks: [number, number]) {
-  const g = fitCanvas(canvas);
-  if (!g) return;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  g.clearRect(0, 0, w, h);
-  const rowGap = 4;
-  const rowH = (h - rowGap) / 2;
-  const seg = 4;
-  const gap = 2;
-  const count = Math.max(8, Math.floor((w + gap) / (seg + gap)));
-  for (let ch = 0; ch < 2; ch++) {
-    const y = ch * (rowH + rowGap);
-    const lit = Math.round(levels[ch] * count);
-    const peak = Math.min(count - 1, Math.round(peaks[ch] * count) - 1);
-    for (let i = 0; i < count; i++) {
-      const pos = i / count;
-      g.fillStyle = i < lit || (i === peak && peak > 0) ? ledColour(pos) : LED.dim;
-      g.fillRect(i * (seg + gap), y, seg, rowH);
-    }
-  }
-}
-
-function drawSpectrum(canvas: HTMLCanvasElement, bands: number[], caps: number[]) {
-  const g = fitCanvas(canvas);
-  if (!g) return;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  g.clearRect(0, 0, w, h);
-  const n = bands.length;
-  if (!n) return;
-  const gap = 2;
-  const barW = (w - gap * (n - 1)) / n;
-  const block = 3;
-  const rows = Math.max(4, Math.floor((h + 1) / (block + 1)));
-  for (let b = 0; b < n; b++) {
-    const x = b * (barW + gap);
-    const lit = Math.round(bands[b] * rows);
-    const cap = Math.min(rows - 1, Math.round(caps[b] * rows));
-    for (let r = 0; r < rows; r++) {
-      const y = h - (r + 1) * (block + 1) + 1;
-      const on = r < lit;
-      g.fillStyle = on ? ledColour(r / rows) : r === cap && cap > 0 ? "rgba(231, 233, 236, 0.75)" : LED.dim;
-      g.fillRect(x, y, barW, block);
-    }
-  }
-}
-
 export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   const supported = audioContextClass() !== null;
   const reducedMotion = usePrefersReducedMotion();
@@ -136,20 +75,13 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const meterRef = useRef<HTMLCanvasElement>(null);
   const spectrumRef = useRef<HTMLCanvasElement>(null);
+  const screenRef = useRef<HTMLCanvasElement>(null);
   const titleBoxRef = useRef<HTMLDivElement>(null);
   const titleTextRef = useRef<HTMLSpanElement>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const graphRef = useRef<AudioGraph | null>(null);
   const rafRef = useRef<number | null>(null);
-  const meterState = useRef({
-    levels: [0, 0] as [number, number],
-    peaks: [{ value: 0, at: 0 }, { value: 0, at: 0 }] as [PeakHold, PeakHold],
-    bands: [] as number[],
-    caps: [] as PeakHold[],
-    last: 0,
-    timeData: null as Float32Array<ArrayBuffer> | null,
-    freqData: null as Uint8Array<ArrayBuffer> | null,
-  });
+  const meterState = useRef(createDisplayState());
 
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
@@ -159,6 +91,10 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   const [metersLive, setMetersLive] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [scrollTitle, setScrollTitle] = useState(false);
+  const [mode, setMode] = useState<DisplayModeId>(() => loadDisplayMode(browserStorage()));
+  const modeRef = useRef(mode);
+  // The mode's name, shown over the display for a moment after a change.
+  const [flash, setFlash] = useState<{ name: string; n: number } | null>(null);
   // Set once Web Audio has failed (a routed element's context will not run,
   // or the graph could not be built): a fresh native element takes over from
   // the same position, at the deck's volume.
@@ -178,16 +114,12 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
     rafRef.current = null;
   }, []);
 
+  const surfaces = useCallback((): Surfaces => ({ meter: meterRef.current, spectrum: spectrumRef.current, screen: screenRef.current }), []);
+
+  /** Redraw the showing display from what it holds, reading nothing. */
   const drawIdle = useCallback(() => {
-    const m = meterState.current;
-    if (meterRef.current) drawMeters(meterRef.current, m.levels, [m.peaks[0].value, m.peaks[1].value]);
-    if (spectrumRef.current) {
-      const n = bandCount(spectrumRef.current);
-      if (m.bands.length !== n) m.bands = Array.from({ length: n }, () => 0);
-      if (m.caps.length !== n) m.caps = Array.from({ length: n }, () => ({ value: 0, at: 0 }));
-      drawSpectrum(spectrumRef.current, m.bands, m.caps.map((c) => c.value));
-    }
-  }, []);
+    drawDisplay(modeRef.current, surfaces(), { sampleRate: ctxRef.current?.sampleRate ?? 0, now: performance.now(), reducedMotion }, meterState.current);
+  }, [surfaces, reducedMotion]);
 
   // The loop reschedules itself through a ref, so a new frame function
   // (reduced motion changed) takes over on the next tick.
@@ -212,49 +144,14 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
       }
       m.last = now;
       const active = !el.paused;
-      const attack = reducedMotion ? 250 : 12;
-      const release = reducedMotion ? 600 : 280;
-
-      if (!m.timeData || m.timeData.length !== graph.left.fftSize) m.timeData = new Float32Array(graph.left.fftSize);
-      const channels: [AnalyserNode, AnalyserNode] = [graph.left, graph.right];
-      let moving = false;
-      for (let ch = 0; ch < 2; ch++) {
-        let target = 0;
-        if (active) {
-          channels[ch].getFloatTimeDomainData(m.timeData);
-          const { rms } = blockLevel(m.timeData);
-          // +3 dB so a full-scale sine reads full scale, as on a VU.
-          target = dbToMeter(toDb(rms) + 3, -48);
-        }
-        m.levels[ch] = ballistics(m.levels[ch], target, dt, attack, release);
-        m.peaks[ch] = reducedMotion ? { value: 0, at: now } : stepPeak(m.peaks[ch], m.levels[ch], now);
-        if (m.levels[ch] > 0.002 || m.peaks[ch].value > 0.002) moving = true;
-      }
-
-      const spec = spectrumRef.current;
-      if (spec) {
-        const n = bandCount(spec);
-        if (m.bands.length !== n) m.bands = Array.from({ length: n }, () => 0);
-        if (m.caps.length !== n) m.caps = Array.from({ length: n }, () => ({ value: 0, at: 0 }));
-        let targets: number[] = Array.from({ length: n }, () => 0);
-        if (active) {
-          if (!m.freqData || m.freqData.length !== graph.spectrum.frequencyBinCount) m.freqData = new Uint8Array(graph.spectrum.frequencyBinCount);
-          graph.spectrum.getByteFrequencyData(m.freqData);
-          targets = spectrumBands(m.freqData, ctx.sampleRate, n);
-        }
-        for (let b = 0; b < n; b++) {
-          m.bands[b] = ballistics(m.bands[b], targets[b], dt, reducedMotion ? 250 : 10, reducedMotion ? 600 : 180);
-          m.caps[b] = reducedMotion ? { value: 0, at: now } : stepPeak(m.caps[b], m.bands[b], now, 400, 0.9);
-          if (m.bands[b] > 0.002 || m.caps[b].value > 0.002) moving = true;
-        }
-      }
-      drawIdle();
+      // Only the showing display reads the analysers and draws.
+      const moving = stepDisplay(modeRef.current, surfaces(), { graph, sampleRate: ctx.sampleRate, active, now, dt, reducedMotion }, m);
 
       // Keep going while playing, and after a pause until the needles settle.
       if (active || moving) schedule();
       else m.last = 0;
     },
-    [reducedMotion, drawIdle, schedule],
+    [reducedMotion, surfaces, schedule],
   );
   useEffect(() => {
     frameRef.current = frame;
@@ -377,15 +274,32 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [startLoop, stopLoop]);
 
-  // Redraw the resting meters when the canvases change size.
+  // Draw the display at rest when it appears (a mode change swaps the
+  // canvases) and when its canvases change size.
   useEffect(() => {
     drawIdle();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => { if (rafRef.current === null) drawIdle(); });
-    if (meterRef.current) ro.observe(meterRef.current);
-    if (spectrumRef.current) ro.observe(spectrumRef.current);
+    for (const c of [meterRef.current, spectrumRef.current, screenRef.current]) if (c) ro.observe(c);
     return () => ro.disconnect();
-  }, [drawIdle, supported]);
+  }, [drawIdle, supported, mode]);
+
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
+
+  /** Step to the next display (a tap on the LCD), remember it, and name it. */
+  const cycleDisplay = () => {
+    const next = nextDisplayMode(modeRef.current);
+    // The new display starts from rest, never from levels it held when it
+    // was last shown (playing, it rises to the signal within a few frames).
+    restMotion(meterState.current);
+    modeRef.current = next;
+    setMode(next);
+    saveDisplayMode(browserStorage(), next);
+    setFlash((f) => ({ name: displayMode(next).name, n: (f?.n ?? 0) + 1 }));
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(null), FLASH_MS);
+  };
 
   // Scroll the title only when it does not fit.
   useEffect(() => {
@@ -520,19 +434,34 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
             <div className="retro-info" aria-hidden="true">
               <span>{formatLabel(contentType)}</span>
               <span>{ctxRef.current ? `${Math.round(ctxRef.current.sampleRate / 1000)} kHz` : "-- kHz"}</span>
-              <span className={metersLive ? "retro-on" : ""}>L·R METER</span>
+              <span className={metersLive ? "retro-on" : ""}>{displayMode(mode).tag}</span>
               <span className={playing ? "retro-on" : ""}>{status}</span>
             </div>
           </div>
         </div>
 
-        <div className="retro-meters" aria-hidden="true">
-          <div className="flex gap-2 items-stretch">
-            <div className="retro-ch"><span>L</span><span>R</span></div>
-            <canvas ref={meterRef} className="retro-meter-canvas" />
-          </div>
-          <canvas ref={spectrumRef} className="retro-spectrum-canvas" />
-        </div>
+        <button
+          type="button"
+          className="retro-viz"
+          data-mode={mode}
+          onClick={cycleDisplay}
+          aria-label={`Display: ${displayMode(mode).name}. Show the next display`}
+          title="Change display"
+        >
+          {mode === "meters" ? (
+            <span className="retro-meters">
+              <span className="retro-meter-row">
+                <span className="retro-ch"><span>L</span><span>R</span></span>
+                <canvas ref={meterRef} className="retro-meter-canvas" />
+              </span>
+              <canvas ref={spectrumRef} className="retro-spectrum-canvas" />
+            </span>
+          ) : (
+            <canvas ref={screenRef} className="retro-screen" />
+          )}
+          {flash && <span key={flash.n} className="retro-flash" aria-hidden="true">{flash.name}</span>}
+        </button>
+        <span className="sr-only" aria-live="polite">{flash ? `Display: ${flash.name}` : ""}</span>
       </div>
 
       <div className="px-1 pt-3">
@@ -596,8 +525,4 @@ function NativeAudio({ src, startAt, volume }: { src: string; startAt: number; v
     return () => el.removeEventListener("loadedmetadata", start);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return <audio ref={ref} src={src} controls preload="metadata" className="w-full" />;
-}
-
-function bandCount(canvas: HTMLCanvasElement): number {
-  return Math.max(12, Math.min(32, Math.floor(canvas.clientWidth / 9)));
 }
