@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatBytes, formatSize, escapeHtml, inferLanguage } from "./format";
+import { formatBytes, formatSize, escapeHtml, inferLanguage, uploadContentType } from "./format";
 
 describe("formatBytes", () => {
   it("formats zero bytes", () => {
@@ -167,5 +167,16 @@ describe("inferLanguage", () => {
     expect(inferLanguage(".gitignore")).toBeNull();
     expect(inferLanguage("app.test.ts")).toBe("typescript");
     expect(inferLanguage("config.prod.json")).toBe("json");
+  });
+});
+
+describe("uploadContentType", () => {
+  it("keeps the type the browser reported", () => {
+    expect(uploadContentType("image/png")).toBe("image/png");
+  });
+
+  it("falls back to application/octet-stream when the browser does not know the type", () => {
+    expect(uploadContentType("")).toBe("application/octet-stream");
+    expect(uploadContentType("  ")).toBe("application/octet-stream");
   });
 });

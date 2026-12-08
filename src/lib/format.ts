@@ -21,6 +21,15 @@ export function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * The MIME type to record for an uploaded file. Browsers report "" for types
+ * they do not know (.dmg, .heic on some systems, extensionless files), and the
+ * API refuses an empty content type, so those uploads used to fail.
+ */
+export function uploadContentType(browserType: string): string {
+  return browserType.trim() || "application/octet-stream";
+}
+
 export function inferLanguage(filename: string): string | null {
   const ext = filename.split(".").pop()?.toLowerCase();
   const map: Record<string, string> = {

@@ -417,7 +417,7 @@ function CodeForm({ onResult }: { onResult: (r: { slug: string; encrypted: boole
 }
 
 // -- File Form --
-import { formatSize } from "../lib/format";
+import { formatSize, uploadContentType } from "../lib/format";
 
 function FileForm({ onResult, initialFile }: { onResult: (r: { slug: string; encrypted: boolean; key?: string }) => void; initialFile?: File | null }) {
   const [file, setFile] = useState<File | null>(initialFile || null);
@@ -457,7 +457,7 @@ function FileForm({ onResult, initialFile }: { onResult: (r: { slug: string; enc
         setProgress(15);
       }
 
-      const contentType = encrypted ? "application/octet-stream" : file.type;
+      const contentType = encrypted ? "application/octet-stream" : uploadContentType(file.type);
       let r2Key: string;
 
       if (fileData.byteLength > MULTIPART_THRESHOLD) {
@@ -489,7 +489,7 @@ function FileForm({ onResult, initialFile }: { onResult: (r: { slug: string; enc
       setProgress(90);
 
       const shareData = await createFile.mutateAsync({
-        filename: file.name, content_type: file.type, size: file.size,
+        filename: file.name, content_type: uploadContentType(file.type), size: file.size,
         r2_key: r2Key, encrypted, ...commonData(),
       });
       setProgress(100);
