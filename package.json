@@ -51,7 +51,7 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.1",
-    "@cloudflare/workers-types": "^4.20250303.0",
+    "@cloudflare/workers-types": "^5.20261207.1",
     "@playwright/test": "^1.65.2",
     "@simplewebauthn/server": "^13.3.3",
     "@tailwindcss/vite": "^4.3.5",
@@ -63,6 +63,6 @@
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
     "vitest": "^3.2.7",
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.171.1"
   }
 }
