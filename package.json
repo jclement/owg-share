@@ -41,7 +41,7 @@
     "codemirror": "^6.0.2",
     "dompurify": "^3.5.1",
     "hono": "^4.13.24",
-    "lucide-react": "^0.474.0",
+    "lucide-react": "^1.89.0",
     "marked": "^15.0.12",
     "mermaid": "^11.17.2",
     "react": "^19.3.1",
