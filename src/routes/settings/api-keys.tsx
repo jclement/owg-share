@@ -123,7 +123,7 @@ function ApiKeysPage() {
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "content": "console.log(\\\"hello world\\\");",
+    "content": "console.log(\\"hello world\\");",
     "language": "javascript",
     "filename": "hello.js",
     "title": "Hello World"
@@ -631,7 +631,7 @@ do_list() {
     printf "\\n  \${BOLD}%-8s %-20s %-28s %6s  %s\${RESET}\\n" "TYPE" "SLUG" "TITLE" "VIEWS" "CREATED"
     printf "  \${DIM}%-8s %-20s %-28s %6s  %s\${RESET}\\n" "────────" "────────────────────" "────────────────────────────" "──────" "──────────"
 
-    echo "$resp" | jq -r '.data[] | [.type, .slug, (.title // "—"), (.hits | tostring), .created_at[:10]] | @tsv' | while IFS=\$'\\t' read -r t s title h created; do
+    echo "$resp" | jq -r '.data[] | [.type, .slug, (.title // "—"), (.hits | tostring), .created_at[:10]] | @tsv' | while IFS=$'\\t' read -r t s title h created; do
       local color=""
       case "$t" in
         link)     color="\${CYAN}" ;;
@@ -659,7 +659,7 @@ do_delete() {
   local resp
   resp=$(api_get "/api/shares?search=\${slug}&per_page=100")
   local share_id
-  share_id=$(echo "$resp" | jq -r --arg slug "$slug" '.data[] | select(.slug == \$slug) | .id')
+  share_id=$(echo "$resp" | jq -r --arg slug "$slug" '.data[] | select(.slug == $slug) | .id')
 
   [ -z "$share_id" ] && die "Share not found: $slug"
 
@@ -728,7 +728,7 @@ OPT_TITLE="" OPT_COMMENT="" OPT_EXPIRES="90d" OPT_MAX_HITS="" OPT_SLUG=""
 OPT_NAME="" OPT_LANG="" OPT_PAGE="1" OPT_COUNT="20" OPT_TYPE=""
 POSITIONAL=()
 
-while [ \$# -gt 0 ]; do
+while [ $# -gt 0 ]; do
   case "$1" in
     --link)       MODE="link";     shift ;;
     --markdown|--md) MODE="markdown"; shift ;;

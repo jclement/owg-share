@@ -31,8 +31,8 @@ npm run build        # Production build
 npm run test         # Vitest unit tests
 npm run test:watch   # Tests in watch mode
 npm run test:e2e     # Playwright E2E tests
-npm run typecheck    # TypeScript check
-npm run lint         # ESLint
+npm run typecheck    # TypeScript check (frontend and worker)
+npm run lint         # oxlint (.oxlintrc.json)
 ```
 
 Database migrations:

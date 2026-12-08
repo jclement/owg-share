@@ -193,7 +193,9 @@ function ContentRenderer({ data, cryptoKey }: { data: ShareData; cryptoKey?: Cry
     case "code":
       return <CodeRenderer content={data.code?.content || ""} language={data.code?.language} filename={data.code?.filename} slug={data.slug} />;
     case "file":
-      return <FileRenderer slug={data.slug} file={data.file!} encrypted={data.encrypted} cryptoKey={cryptoKey} />;
+      // Checked here, not inside FileRenderer: an early return before its hooks
+      // breaks the rules of hooks.
+      return data.file ? <FileRenderer slug={data.slug} file={data.file} encrypted={data.encrypted} cryptoKey={cryptoKey} /> : null;
     case "gallery":
       return <GalleryRenderer slug={data.slug} images={data.images || []} encrypted={data.encrypted} cryptoKey={cryptoKey} />;
     default:
@@ -444,8 +446,7 @@ function CodeRenderer({ content, language, filename, slug }: { content: string; 
   );
 }
 
-function FileRenderer({ slug, file, encrypted, cryptoKey }: { slug: string; file: ShareData["file"] & {}; encrypted: boolean; cryptoKey?: CryptoKey | null }) {
-  if (!file) return null;
+function FileRenderer({ slug, file, encrypted, cryptoKey }: { slug: string; file: NonNullable<ShareData["file"]>; encrypted: boolean; cryptoKey?: CryptoKey | null }) {
   const [downloading, setDownloading] = useState(false);
   const [decryptedUrl, setDecryptedUrl] = useState<string | null>(null);
   const baseType = file.content_type.split(";")[0].trim().toLowerCase();

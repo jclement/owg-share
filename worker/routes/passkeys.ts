@@ -1,9 +1,8 @@
 import { Hono } from "hono";
 import { generateRegistrationOptions, verifyRegistrationResponse } from "@simplewebauthn/server";
-import type { Env, Passkey } from "../types";
+import type { Env } from "../types";
 import { json, error } from "../lib/response";
 import { requireAuth } from "../middleware/auth";
-import { createSession, sessionCookie } from "../lib/session";
 
 type PasskeyApp = { Bindings: Env; Variables: { userId: string } };
 

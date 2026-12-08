@@ -151,8 +151,8 @@ mise run dev
 | `npm run test` | Run unit tests (Vitest) |
 | `npm run test:watch` | Run tests in watch mode |
 | `npm run test:e2e` | Run end-to-end tests (Playwright) |
-| `npm run typecheck` | Type-check TypeScript |
-| `npm run lint` | Lint with ESLint |
+| `npm run typecheck` | Type-check the frontend and the worker |
+| `npm run lint` | Lint with oxlint (`.oxlintrc.json`) |
 
 ## Project Structure
 
