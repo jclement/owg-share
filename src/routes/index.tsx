@@ -1,5 +1,5 @@
-import { createFileRoute, useNavigate, useRouterState, Link } from "@tanstack/react-router";
-import { useState, useEffect, useRef } from "react";
+import { createFileRoute, useNavigate, useRouter, Link } from "@tanstack/react-router";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useAuthStatus, useShares, useShareStats, useDeleteShare, type Share } from "../api/hooks";
 import { Spinner } from "../components/ui/Spinner";
 import { Button, IconButton } from "../components/ui/Button";
@@ -10,7 +10,7 @@ import { useToast } from "../components/ui/Toast";
 import { useShell } from "../components/Shell";
 import { SHARE_TYPES, isShareType, shareTypeIcon, type ShareType } from "../components/shareTypes";
 import { describeExpiry, formatShortDate, formatCount } from "../lib/format";
-import { pageAfterEmptyResult } from "../lib/pagination";
+import { parsePage, pageToCorrect } from "../lib/pagination";
 import {
   Plus, Copy, ExternalLink, Trash2, Search, Pencil, QrCode, MoreHorizontal, X, Inbox,
 } from "lucide-react";
@@ -21,19 +21,16 @@ interface DashboardSearch {
   page?: number;
 }
 
+const PER_PAGE = 25;
+
 export const Route = createFileRoute("/")({
-  validateSearch: (search: Record<string, unknown>): DashboardSearch => {
-    const page = Number(search.page);
-    return {
-      type: isShareType(search.type) ? search.type : undefined,
-      q: typeof search.q === "string" && search.q ? search.q : undefined,
-      page: Number.isInteger(page) && page > 1 ? page : undefined,
-    };
-  },
+  validateSearch: (search: Record<string, unknown>): DashboardSearch => ({
+    type: isShareType(search.type) ? search.type : undefined,
+    q: typeof search.q === "string" && search.q ? search.q : undefined,
+    page: parsePage(search.page, PER_PAGE),
+  }),
   component: Dashboard,
 });
-
-const PER_PAGE = 25;
 
 function Dashboard() {
   const { data: auth } = useAuthStatus();
@@ -54,11 +51,39 @@ function DashboardContent() {
   const { openNewShare } = useShell();
   const [editingShareId, setEditingShareId] = useState<string | null>(null);
   const [qrShare, setQrShare] = useState<{ slug: string; title: string } | null>(null);
-  // What the user is typing, until it is written to the URL; null shows the
-  // URL's own query, so navigation (sidebar, Back, Forward) is never undone.
+  const router = useRouter();
+  // The search state, as a whole. The URL's q is the truth: it is what the
+  // list shows, and what Back, Forward and links restore. A draft is what the
+  // user is typing on this page, not yet written to the URL (250 ms after the
+  // last key). A draft lives only until the next navigation: any navigation
+  // that is not our own write (a sidebar link, the logo, a type chip, Back,
+  // Forward, even a link to the URL we are already on) drops it and cancels
+  // its pending write, so typing never undoes a click. Our own navigations
+  // (writing q, correcting the page) keep what was typed since.
   const [draft, setDraft] = useState<string | null>(null);
   const searchInput = draft ?? search ?? "";
-  const [phoneSearchOpen, setPhoneSearchOpen] = useState(!!search);
+  const ownNavigation = useRef<{ wroteQ: string | undefined } | "keep-draft" | null>(null);
+  useEffect(() => router.subscribe("onBeforeNavigate", () => {
+    const own = ownNavigation.current;
+    ownNavigation.current = null;
+    if (own === "keep-draft") return;
+    if (own === null) { setDraft(null); return; }
+    // Our write: the input now shows the URL, unless typing went on since.
+    setDraft((d) => (d !== null && (d.trim() || undefined) === own.wroteQ ? null : d));
+  }), [router]);
+  const navigateOwn = useCallback((update: (prev: DashboardSearch) => DashboardSearch, own: { wroteQ: string | undefined } | "keep-draft") => {
+    ownNavigation.current = own;
+    // If the router never announced it (nothing to do), forget it, so the
+    // next navigation by someone else is not taken for ours.
+    void navigate({ search: update, replace: true }).finally(() => {
+      if (ownNavigation.current === own) ownNavigation.current = null;
+    });
+  }, [navigate]);
+  // On a phone the search field is shown while the user has it open, and
+  // always while the URL holds a query, so a list filtered by Back, Forward
+  // or a saved link never hides its query.
+  const [phoneSearchOpen, setPhoneSearchOpen] = useState(false);
+  const phoneSearchShown = phoneSearchOpen || !!search;
   const searchRef = useRef<HTMLInputElement>(null);
   const phoneSearchRef = useRef<HTMLInputElement>(null);
   const { data: stats } = useShareStats();
@@ -73,25 +98,24 @@ function DashboardContent() {
     const next = draft.trim() || undefined;
     if (next === search) return;
     const t = setTimeout(() => {
-      navigate({ search: (prev) => ({ ...prev, q: next, page: undefined }), replace: true });
+      navigateOwn((prev) => ({ ...prev, q: next, page: undefined }), { wroteQ: next });
     }, 250);
     return () => clearTimeout(t);
-  }, [draft, search, navigate]);
+  }, [draft, search, navigateOwn]);
 
-  // Any change to the URL's search (our own write, a sidebar link, Back or
-  // Forward) drops the draft: the input then shows what the URL says.
-  const searchStr = useRouterState({ select: (st) => st.location.searchStr });
-  useEffect(() => { setDraft(null); }, [searchStr]);
-
-  // A page past the end (a saved page-2 link after shares were deleted, or
-  // deleting the last row on the last page) goes to the last page with rows,
-  // instead of showing "No shares yet" with no way back.
+  // The response decides the page: one the worker could not serve (it fell
+  // back to page 1), or one past the end (a saved page-2 link after shares
+  // were deleted, or deleting the last row on the last page), moves the URL
+  // to the page that has the rows, instead of labelling them wrongly or
+  // showing "No shares yet" with no way back.
   const total = shares?.meta.total ?? 0;
-  const redirectPage = shares ? pageAfterEmptyResult(page, shares.data.length, total, PER_PAGE) : null;
+  const redirectPage = shares
+    ? pageToCorrect(page, { rows: shares.data.length, total, page: shares.meta.page }, PER_PAGE)
+    : null;
   const pastEnd = redirectPage !== null;
   useEffect(() => {
-    if (redirectPage !== null) navigate({ search: (prev) => ({ ...prev, page: redirectPage > 1 ? redirectPage : undefined }), replace: true });
-  }, [redirectPage, navigate]);
+    if (redirectPage !== null) navigateOwn((prev) => ({ ...prev, page: redirectPage > 1 ? redirectPage : undefined }), "keep-draft");
+  }, [redirectPage, navigateOwn]);
 
   // "/" focuses search, as the hint in the box says.
   useEffect(() => {
@@ -166,14 +190,25 @@ function DashboardContent() {
           </p>
           <button
             type="button"
-            onClick={() => { setPhoneSearchOpen((o) => !o); if (phoneSearchOpen) setDraft(""); else requestAnimationFrame(() => phoneSearchRef.current?.focus()); }}
-            aria-label={phoneSearchOpen ? "Close search" : "Search"}
+            onClick={() => {
+              if (phoneSearchShown) {
+                // Closing clears the search at once: the field cannot close
+                // while the URL still holds a query.
+                setPhoneSearchOpen(false);
+                setDraft(null);
+                if (search) navigateOwn((prev) => ({ ...prev, q: undefined, page: undefined }), { wroteQ: undefined });
+              } else {
+                setPhoneSearchOpen(true);
+                requestAnimationFrame(() => phoneSearchRef.current?.focus());
+              }
+            }}
+            aria-label={phoneSearchShown ? "Close search" : "Search"}
             className="w-9 h-9 -mr-1.5 inline-flex items-center justify-center rounded-lg text-muted hover:text-fg cursor-pointer"
           >
-            {phoneSearchOpen ? <X size={19} /> : <Search size={19} />}
+            {phoneSearchShown ? <X size={19} /> : <Search size={19} />}
           </button>
         </div>
-        {phoneSearchOpen && <SearchBox inputRef={phoneSearchRef} value={searchInput} onChange={setDraft} className="mt-2" />}
+        {phoneSearchShown && <SearchBox inputRef={phoneSearchRef} value={searchInput} onChange={setDraft} className="mt-2" />}
         <div className="scroll-fade-x -mx-4 px-4 mt-3 mb-2 flex gap-2 overflow-x-auto pb-1" aria-label="Filter by type">
           <TypeChip label="All" count={stats?.total} active={!typeFilter} type={undefined} />
           {SHARE_TYPES.map((t) => (
