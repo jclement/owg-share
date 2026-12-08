@@ -5,7 +5,7 @@ import {
   generateAuthenticationOptions,
   verifyAuthenticationResponse,
 } from "@simplewebauthn/server";
-import type { AuthenticatorTransportFuture } from "@simplewebauthn/server";
+import type { AuthenticatorTransport } from "@simplewebauthn/server";
 import type { Env, User, Passkey } from "../types";
 import { json, error } from "../lib/response";
 import { createSession, getSession, getSessionToken, deleteSession, sessionCookie, clearSessionCookie } from "../lib/session";
@@ -217,7 +217,7 @@ auth.post("/login/verify", async (c) => {
         id: passkey.id,
         publicKey: new Uint8Array(passkey.public_key),
         counter: passkey.counter,
-        transports: passkey.transports ? JSON.parse(passkey.transports) as AuthenticatorTransportFuture[] : undefined,
+        transports: passkey.transports ? JSON.parse(passkey.transports) as AuthenticatorTransport[] : undefined,
       },
     });
   } catch (e) {
