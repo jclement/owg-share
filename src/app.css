@@ -3,47 +3,140 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --color-primary: #3b82f6;
-  --color-primary-dark: #2563eb;
-  --color-primary-light: #60a5fa;
-  --color-accent: #06b6d4;
-  --font-sans: "Inter", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+/*
+ * Vault: dark-first, one mint accent, amber reserved for encryption.
+ * Every colour is a token that flips with the .dark class on <html>, so
+ * components use bg-surface / text-muted / border-line and need no dark:
+ * variants. Ledger tokens style what a recipient sees of shared markdown.
+ */
+:root {
+  --vault-bg: #f6f7f9;
+  --vault-surface: #ffffff;
+  --vault-surface-2: #eef0f3;
+  --vault-line: #dfe3e8;
+  --vault-fg: #0e1116;
+  --vault-muted: #566070;
+  --vault-accent: #0b7a54;
+  --vault-accent-ink: #ffffff;
+  --vault-enc: #8a5a00;
+  --vault-enc-bg: #fff3d6;
+  --vault-danger: #b42318;
+  --vault-danger-bg: #fdecea;
+  --vault-overlay: rgb(14 17 22 / 0.45);
+
+  --ledger-bg: #ffffff;
+  --ledger-fg: #111111;
+  --ledger-muted: #5e5e5e;
+  --ledger-line: #e4e4e4;
+  --ledger-rule: #111111;
+  --ledger-code-bg: #f4f4f2;
+  --ledger-mark: #ff4f00;
+  --ledger-mark-ink: #c23c00;
+  color-scheme: light;
 }
 
-/* Light mode defaults, dark mode overrides via Tailwind classes */
+.dark {
+  --vault-bg: #0b0d10;
+  --vault-surface: #111418;
+  --vault-surface-2: #1a1e25;
+  --vault-line: #252a33;
+  --vault-fg: #e7e9ec;
+  --vault-muted: #9aa2af;
+  --vault-accent: #7ddbb0;
+  --vault-accent-ink: #062418;
+  --vault-enc: #f2b84b;
+  --vault-enc-bg: #2a2210;
+  --vault-danger: #ff8a80;
+  --vault-danger-bg: #2c1513;
+  --vault-overlay: rgb(0 0 0 / 0.6);
+
+  --ledger-bg: #121212;
+  --ledger-fg: #f2f2f0;
+  --ledger-muted: #a6a6a3;
+  --ledger-line: #2c2c2c;
+  --ledger-rule: #f2f2f0;
+  --ledger-code-bg: #1c1c1c;
+  --ledger-mark: #ff6a26;
+  --ledger-mark-ink: #ff8a52;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--vault-bg);
+  --color-surface: var(--vault-surface);
+  --color-surface-2: var(--vault-surface-2);
+  --color-line: var(--vault-line);
+  --color-fg: var(--vault-fg);
+  --color-muted: var(--vault-muted);
+  --color-accent: var(--vault-accent);
+  --color-accent-ink: var(--vault-accent-ink);
+  --color-enc: var(--vault-enc);
+  --color-enc-bg: var(--vault-enc-bg);
+  --color-danger: var(--vault-danger);
+  --color-danger-bg: var(--vault-danger-bg);
+  --color-overlay: var(--vault-overlay);
+
+  --color-ledger-bg: var(--ledger-bg);
+  --color-ledger-fg: var(--ledger-fg);
+  --color-ledger-muted: var(--ledger-muted);
+  --color-ledger-line: var(--ledger-line);
+  --color-ledger-rule: var(--ledger-rule);
+  --color-ledger-code: var(--ledger-code-bg);
+  --color-ledger-mark: var(--ledger-mark);
+  --color-ledger-mark-ink: var(--ledger-mark-ink);
+
+  /* The old names, kept so nothing that still says primary breaks. */
+  --color-primary: var(--vault-accent);
+  --color-primary-dark: var(--vault-accent);
+  --color-primary-light: var(--vault-accent);
+}
+
+@theme {
+  /* Bundled with @fontsource: no third-party font host. */
+  --font-sans: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --font-ledger: "Inter Variable", system-ui, sans-serif;
+  --font-ledger-display: "Inter Tight Variable", "Inter Variable", system-ui, sans-serif;
+  --font-ledger-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
 body {
-  @apply bg-white text-neutral-900 antialiased dark:bg-neutral-950 dark:text-neutral-100;
+  @apply bg-bg text-fg antialiased font-sans;
   transition: background-color 0.15s, color 0.15s;
 }
 
-/* Scrollbar styling */
+::selection {
+  background: color-mix(in srgb, var(--vault-accent) 30%, transparent);
+}
+
+/* Keyboard focus: one visible ring in the accent colour. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--vault-accent);
+  outline-offset: 2px;
+}
+
+/* Scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
-
 ::-webkit-scrollbar-track {
   background: transparent;
 }
-
-.dark ::-webkit-scrollbar-thumb {
-  background: #404040;
-  border-radius: 4px;
-}
-
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: #525252;
-}
-
 ::-webkit-scrollbar-thumb {
-  background: #d4d4d4;
+  background: var(--vault-line);
   border-radius: 4px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: #a3a3a3;
+  background: var(--vault-muted);
+}
+
+/* A horizontal strip that scrolls on a phone and shows it can: the edge fades. */
+.scroll-fade-x {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.scroll-fade-x::-webkit-scrollbar {
+  display: none;
 }
 
 /* Copy button on markdown code blocks */
@@ -58,7 +151,7 @@ body {
   padding: 0.35rem;
   border-radius: 0.375rem;
   background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.5);
   border: none;
   cursor: pointer;
   opacity: 0;
@@ -66,15 +159,129 @@ body {
   line-height: 0;
 }
 
-.code-block-wrapper:hover .copy-code-btn {
+.code-block-wrapper:hover .copy-code-btn,
+.copy-code-btn:focus-visible {
   opacity: 1;
 }
 
 .copy-code-btn:hover {
   background: rgba(255, 255, 255, 0.15);
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .copy-code-btn.copied {
-  color: #4ade80;
+  color: #7ddbb0;
+}
+
+/*
+ * Ledger: the reading layout for shared markdown. Typography only; the
+ * sanitizer and the renderer's own inline styles are unchanged.
+ */
+.ledger-prose {
+  font-family: var(--font-ledger);
+  color: var(--ledger-fg);
+  font-size: 17px;
+  line-height: 1.75;
+}
+.ledger-prose :where(h1, h2, h3, h4) {
+  font-family: var(--font-ledger-display);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  color: var(--ledger-fg);
+}
+.ledger-prose h1 { font-size: 2.1em; margin: 1.6em 0 0.5em; }
+.ledger-prose h2 { font-size: 1.6em; margin: 1.6em 0 0.5em; }
+.ledger-prose h3 { font-size: 1.25em; margin: 1.4em 0 0.4em; letter-spacing: -0.02em; }
+.ledger-prose h4 { font-size: 1.05em; margin: 1.2em 0 0.4em; letter-spacing: -0.01em; }
+.ledger-prose > :first-child { margin-top: 0; }
+.ledger-prose p { margin: 0.9em 0; }
+.ledger-prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ledger-mark);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+}
+.ledger-prose a:hover { color: var(--ledger-mark-ink); }
+.ledger-prose strong { font-weight: 650; color: var(--ledger-fg); }
+.ledger-prose :where(ul, ol) { margin: 0.9em 0; padding-left: 1.4em; }
+.ledger-prose ul { list-style: disc; }
+.ledger-prose ol { list-style: decimal; }
+.ledger-prose li { margin: 0.25em 0; }
+.ledger-prose li::marker { color: var(--ledger-fg); }
+.ledger-prose li > :where(ul, ol) { margin: 0.25em 0; }
+.ledger-prose input[type="checkbox"] { margin-right: 0.4em; accent-color: var(--ledger-mark); }
+.ledger-prose hr { border: 0; border-top: 1px solid var(--ledger-line); margin: 2.2em 0; }
+.ledger-prose blockquote {
+  border-left: 2px solid var(--ledger-rule);
+  padding-left: 1em;
+  margin: 1.2em 0;
+  color: var(--ledger-muted);
+}
+.ledger-prose img { max-width: 100%; height: auto; margin: 1.2em 0; }
+.ledger-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+  margin: 1.4em 0;
+  display: block;
+  overflow-x: auto;
+}
+.ledger-prose :where(th, td) {
+  border-bottom: 1px solid var(--ledger-line);
+  padding: 0.55em 0.9em 0.55em 0;
+  text-align: left;
+  vertical-align: top;
+}
+.ledger-prose th {
+  font-size: 0.75em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-bottom: 2px solid var(--ledger-rule);
+}
+.ledger-prose code:not(pre code) {
+  font-family: var(--font-ledger-mono);
+  font-size: 0.86em;
+  background: var(--ledger-code-bg);
+  padding: 0.12em 0.35em;
+}
+.ledger-prose pre {
+  font-family: var(--font-ledger-mono);
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 1.1em 1.2em;
+  margin: 1.4em 0;
+  overflow-x: auto;
+}
+.ledger-prose pre code { font-family: inherit; }
+.ledger-prose .mermaid-block {
+  display: flex;
+  justify-content: center;
+  margin: 1.4em 0;
+}
+.ledger-prose .mermaid-error {
+  font-family: var(--font-ledger-mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  background: var(--ledger-code-bg);
+  padding: 1em;
+}
+.ledger-prose .callout { margin: 1.4em 0; line-height: 1.6; }
+.ledger-prose .callout p { margin: 0.4em 0; }
+/* Code blocks take the Ledger code tone over the highlighter's own background. */
+.ledger-prose pre,
+.ledger-prose pre.shiki {
+  background: var(--ledger-code-bg) !important;
+}
+.ledger-prose .copy-code-btn {
+  background: color-mix(in srgb, var(--ledger-fg) 8%, transparent);
+  color: var(--ledger-muted);
+}
+.ledger-prose .copy-code-btn:hover {
+  background: color-mix(in srgb, var(--ledger-fg) 14%, transparent);
+  color: var(--ledger-fg);
+}
+.ledger-prose .copy-code-btn.copied {
+  color: var(--ledger-mark-ink);
 }

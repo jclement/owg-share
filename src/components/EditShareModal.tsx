@@ -1,7 +1,8 @@
 import { useState, useRef } from "react";
 import { Lock, Upload, Images, Trash2, File } from "lucide-react";
 import { Modal } from "./ui/Modal";
-import { Button } from "./ui/Button";
+import { Button, IconButton } from "./ui/Button";
+import { FieldLabel } from "./ui/Field";
 import { Input } from "./ui/Input";
 import { Select } from "./ui/Select";
 import { CodeEditor } from "./ui/CodeEditor";
@@ -42,12 +43,12 @@ export function EditShareModal({ open, onClose, shareId }: EditShareModalProps) 
   const { data: share, isLoading } = useShare(open ? shareId : null);
 
   const typeLabels: Record<string, string> = {
-    link: "Link", markdown: "Markdown", code: "Code Snippet", file: "File", gallery: "Gallery",
+    link: "Link", markdown: "Markdown", code: "Code snippet", file: "File", gallery: "Gallery",
   };
 
-  const title = share ? `Edit ${typeLabels[share.type] || "Share"}` : "Edit Share";
+  const title = share ? `Edit ${typeLabels[share.type]?.toLowerCase() || "share"}` : "Edit share";
   const size = share?.type === "markdown" || share?.type === "code" ? "full"
-    : share?.type === "gallery" ? "wide" : "default";
+    : "medium";
   const hasEditor = share?.type === "markdown" || share?.type === "code";
 
   return (
@@ -97,9 +98,9 @@ function useEditFields(share: ShareDetail) {
 
 function EncryptedNotice() {
   return (
-    <div className="flex items-center gap-2 p-3 bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-300 dark:border-yellow-800/50 rounded-lg text-sm text-yellow-800 dark:text-yellow-200">
-      <Lock size={16} className="shrink-0" />
-      Content is encrypted and cannot be edited. Metadata fields below are still editable.
+    <div className="flex items-start gap-3 p-3.5 rounded-xl border border-enc bg-enc-bg text-sm">
+      <Lock size={16} className="shrink-0 mt-0.5 text-enc" />
+      <span>The content is end-to-end encrypted, so it can't be edited here. Title, expiry, views and notes still can.</span>
     </div>
   );
 }
@@ -115,17 +116,17 @@ function EditLinkForm({ share, onClose }: { share: ShareDetail; onClose: () => v
     update.mutate(
       { id: share.id, url: url.trim(), ...metadataPayload() } as Parameters<typeof update.mutate>[0],
       {
-        onSuccess: () => { toast("success", "Link updated!"); onClose(); },
+        onSuccess: () => { toast("success", "Link updated"); onClose(); },
         onError: (e) => toast("error", e.message),
       },
     );
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-[18px]">
       <Input label="URL" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" type="url" />
       <ShareFormFields showEncrypt={false} showSlugType={false} currentExpiresAt={currentExpiresAt} {...formProps} />
-      <Button onClick={handleSubmit} loading={update.isPending} className="w-full">Save Changes</Button>
+      <Button onClick={handleSubmit} loading={update.isPending} className="w-full">Save changes</Button>
     </div>
   );
 }
@@ -142,23 +143,23 @@ function EditMarkdownForm({ share, onClose }: { share: ShareDetail; onClose: () 
     const payload: Record<string, unknown> = { id: share.id, ...metadataPayload() };
     if (!isEncrypted) payload.content = content;
     update.mutate(payload as Parameters<typeof update.mutate>[0], {
-      onSuccess: () => { toast("success", "Document updated!"); onClose(); },
+      onSuccess: () => { toast("success", "Document updated"); onClose(); },
       onError: (e) => toast("error", e.message),
     });
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-[18px]">
       {isEncrypted ? (
         <EncryptedNotice />
       ) : (
         <div>
-          <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">Content</label>
+          <FieldLabel>Content</FieldLabel>
           <CodeEditor value={content} onChange={setContent} language="markdown" placeholder="# Hello World" minHeight="350px" />
         </div>
       )}
       <ShareFormFields showEncrypt={false} showSlugType={false} currentExpiresAt={currentExpiresAt} {...formProps} />
-      <Button onClick={handleSubmit} loading={update.isPending} className="w-full">Save Changes</Button>
+      <Button onClick={handleSubmit} loading={update.isPending} className="w-full">Save changes</Button>
     </div>
   );
 }
@@ -181,29 +182,29 @@ function EditCodeForm({ share, onClose }: { share: ShareDetail; onClose: () => v
       payload.filename = filename.trim() || undefined;
     }
     update.mutate(payload as Parameters<typeof update.mutate>[0], {
-      onSuccess: () => { toast("success", "Snippet updated!"); onClose(); },
+      onSuccess: () => { toast("success", "Snippet updated"); onClose(); },
       onError: (e) => toast("error", e.message),
     });
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-[18px]">
       {isEncrypted ? (
         <EncryptedNotice />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-3.5">
             <Select label="Language" value={language} onChange={(e) => setLanguage(e.target.value)} options={LANGUAGES} />
-            <Input label="Filename" value={filename} onChange={(e) => setFilename(e.target.value)} placeholder="main.ts" />
+            <Input label="Filename" value={filename} onChange={(e) => setFilename(e.target.value)} placeholder="main.ts" className="font-mono" />
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">Code</label>
+            <FieldLabel>Code</FieldLabel>
             <CodeEditor key={language} value={content} onChange={setContent} language={language || "javascript"} placeholder="// paste your code here" minHeight="400px" />
           </div>
         </>
       )}
       <ShareFormFields showEncrypt={false} showSlugType={false} currentExpiresAt={currentExpiresAt} {...formProps} />
-      <Button onClick={handleSubmit} loading={update.isPending} className="w-full">Save Changes</Button>
+      <Button onClick={handleSubmit} loading={update.isPending} className="w-full">Save changes</Button>
     </div>
   );
 }
@@ -218,25 +219,25 @@ function EditFileForm({ share, onClose }: { share: ShareDetail; onClose: () => v
     update.mutate(
       { id: share.id, ...metadataPayload() } as Parameters<typeof update.mutate>[0],
       {
-        onSuccess: () => { toast("success", "File share updated!"); onClose(); },
+        onSuccess: () => { toast("success", "File share updated"); onClose(); },
         onError: (e) => toast("error", e.message),
       },
     );
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-[18px]">
       {share.file && (
-        <div className="flex items-center gap-3 p-3 bg-neutral-100 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-800 rounded-lg">
-          <File size={20} className="text-neutral-500" />
-          <div>
-            <div className="text-sm font-medium text-neutral-800 dark:text-neutral-200">{share.file.filename}</div>
-            <div className="text-xs text-neutral-500">{share.file.content_type} · {formatSize(share.file.size)}</div>
+        <div className="flex items-center gap-3.5 p-3.5 rounded-xl border border-line">
+          <span className="w-11 h-11 rounded-[10px] bg-surface-2 text-muted inline-flex items-center justify-center shrink-0"><File size={20} strokeWidth={1.75} /></span>
+          <div className="min-w-0">
+            <div className="text-sm font-medium truncate">{share.file.filename}</div>
+            <div className="font-mono text-xs text-muted truncate mt-0.5">{share.file.content_type} · {formatSize(share.file.size)}</div>
           </div>
         </div>
       )}
       <ShareFormFields showEncrypt={false} showSlugType={false} currentExpiresAt={currentExpiresAt} {...formProps} />
-      <Button onClick={handleSubmit} loading={update.isPending} className="w-full">Save Changes</Button>
+      <Button onClick={handleSubmit} loading={update.isPending} className="w-full">Save changes</Button>
     </div>
   );
 }
@@ -318,7 +319,7 @@ function EditGalleryForm({ share, onClose }: { share: ShareDetail; onClose: () =
         }
       }
 
-      toast("success", "Gallery updated!");
+      toast("success", "Gallery updated");
       onClose();
     } catch (e) {
       toast("error", e instanceof Error ? e.message : "Save failed");
@@ -328,16 +329,16 @@ function EditGalleryForm({ share, onClose }: { share: ShareDetail; onClose: () =
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-[18px]">
       <ShareFormFields showEncrypt={false} showSlugType={false} currentExpiresAt={currentExpiresAt} {...formProps} />
 
       {!isEncrypted && (
         <>
-          <div className="border-t border-neutral-200 dark:border-neutral-800 pt-4">
+          <div className="border-t border-line pt-4">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-medium text-neutral-800 dark:text-neutral-200">Images ({visibleImages.length})</h3>
+              <h3 className="text-[13px] font-medium">Images ({visibleImages.length})</h3>
               <Button variant="secondary" size="sm" onClick={() => fileInput.current?.click()} loading={uploading}>
-                <Upload size={14} /> Add Images
+                <Upload size={14} /> Add images
               </Button>
               <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { if (e.target.files) handleAddFiles(e.target.files); }} />
             </div>
@@ -345,26 +346,22 @@ function EditGalleryForm({ share, onClose }: { share: ShareDetail; onClose: () =
             {visibleImages.length > 0 ? (
               <div className="space-y-2 max-h-80 overflow-y-auto">
                 {visibleImages.map((img) => (
-                  <div key={img.id} className="flex items-center gap-3 p-2 bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg">
-                    <img src={`/s/${share.slug}/image/${img.id}`} alt={img.filename} className="w-16 h-12 object-cover rounded" />
-                    <Input
+                  <div key={img.id} className="flex items-center gap-3 p-2 border border-line rounded-xl">
+                    <img src={`/s/${share.slug}/image/${img.id}`} alt={img.filename} className="w-16 h-12 object-cover rounded-lg shrink-0" />
+                    <div className="flex-1 min-w-0"><Input
+                      aria-label={`Caption for ${img.filename}`}
                       value={captions[img.id] || ""}
                       onChange={(e) => setCaptions((prev) => ({ ...prev, [img.id]: e.target.value }))}
-                      placeholder="Caption..."
-                      className="flex-1"
-                    />
-                    <button
-                      onClick={() => setDeletedIds((prev) => new Set(prev).add(img.id))}
-                      className="p-1.5 rounded hover:bg-neutral-200 dark:hover:bg-neutral-800 text-neutral-500 hover:text-red-500"
-                      title="Remove"
-                    >
+                      placeholder="Caption"
+                    /></div>
+                    <IconButton label="Remove image" tone="danger" onClick={() => setDeletedIds((prev) => new Set(prev).add(img.id))}>
                       <Trash2 size={15} />
-                    </button>
+                    </IconButton>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="text-center py-6 text-neutral-500 text-sm">
+              <div className="text-center py-6 text-muted text-sm">
                 <Images size={24} className="mx-auto mb-2" />
                 No images
               </div>
@@ -375,7 +372,7 @@ function EditGalleryForm({ share, onClose }: { share: ShareDetail; onClose: () =
 
       {isEncrypted && <EncryptedNotice />}
 
-      <Button onClick={handleSave} loading={saving} className="w-full">Save Changes</Button>
+      <Button onClick={handleSave} loading={saving} className="w-full">Save changes</Button>
     </div>
   );
 }

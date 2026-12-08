@@ -3,18 +3,24 @@ import { useState, useEffect, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
 import { useTheme } from "../../components/ThemeProvider";
-import { FullPageSpinner } from "../../components/ui/Spinner";
-import { Button } from "../../components/ui/Button";
+import { FullPageSpinner, Spinner } from "../../components/ui/Spinner";
+import { Button, buttonBase, buttonVariants, buttonSizes } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
+import { AppMark } from "../../components/AppMark";
+import { useAuthStatus } from "../../api/hooks";
+import { formatShortDate, formatCount } from "../../lib/format";
 import {
   extractKeyFromHash, importKey, decryptText, decryptFile,
 } from "../../lib/crypto";
 import {
   Download, Copy, Check, Lock, Eye, Calendar,
-  File, ChevronLeft, ChevronRight, X, FileCode, ExternalLink
+  File, ChevronLeft, ChevronRight, X, FileCode, ExternalLink, Code as CodeIcon, Image as ImageIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { formatBytes, escapeHtml, inferLanguage } from "../../lib/format";
-import { sanitizeMarkdownHtml, sanitizeMermaidSvg, isSafeLinkUrl, RendererStyles } from "../../lib/sanitize";
+import { sanitizeMermaidSvg, isSafeLinkUrl } from "../../lib/sanitize";
+import { snippetLanguage } from "../../lib/highlight";
+import { renderMarkdown, copySvgSmall, checkSvgSmall } from "../../lib/markdown";
 
 export const Route = createFileRoute("/s/$slug")({
   component: PublicViewPage,
@@ -65,53 +71,144 @@ function PublicViewPage() {
 
   if (error) {
     const apiErr = error as ApiError;
+    const gone = apiErr.status === 410;
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
-        <div className="text-center">
-          <div className="text-6xl font-bold text-neutral-300 dark:text-neutral-700 mb-4">
-            {apiErr.status === 410 ? "410" : apiErr.status === 404 ? "404" : "Error"}
-          </div>
-          <p className="text-neutral-600 dark:text-neutral-400">{apiErr.message}</p>
+      <VaultFrame>
+        <div className="text-center py-20">
+          <div className="font-mono text-sm text-muted mb-3">{gone ? "410" : apiErr.status === 404 ? "404" : "Error"}</div>
+          <h1 className="text-2xl font-semibold tracking-[-0.02em] mb-2">
+            {gone ? "This share is no longer available" : apiErr.status === 404 ? "Nothing is shared here" : "This share can't be opened"}
+          </h1>
+          <p className="text-muted">{apiErr.message}</p>
         </div>
-      </div>
+      </VaultFrame>
     );
   }
 
   if (!data) return null;
 
-  return (
-    <div className="min-h-screen bg-white dark:bg-neutral-950">
-      <div className="max-w-4xl mx-auto p-4 lg:p-8">
-        {/* Header */}
-        <div className="mb-8">
-          {data.title && <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100 mb-2">{data.title}</h1>}
-          <div className="flex items-center gap-4 text-sm text-neutral-500">
-            <span className="flex items-center gap-1"><Calendar size={14} /> {new Date(data.created_at).toLocaleDateString()}</span>
-            <span className={`flex items-center gap-1 ${data.max_hits && data.hits >= data.max_hits ? "text-red-500 dark:text-red-400" : ""}`}>
-              <Eye size={14} /> {data.max_hits ? `${data.hits}/${data.max_hits}` : data.hits} views
-            </span>
-            {data.encrypted && <span className="flex items-center gap-1 text-yellow-600 dark:text-yellow-500"><Lock size={14} /> Encrypted</span>}
-          </div>
-        </div>
+  return <PublicShare data={data} />;
+}
 
-        {/* Content */}
-        {data.encrypted ? (
-          <EncryptedView data={data} />
-        ) : (
-          <ContentRenderer data={data} />
+/**
+ * An encrypted share first asks for its key (or reads it from the #fragment);
+ * once decrypted it renders like any other. Markdown gets the Ledger reading
+ * layout; everything else the Vault page.
+ */
+function PublicShare({ data }: { data: ShareData }) {
+  const appName = useAppName();
+  const [plain, setPlain] = useState<{ data: ShareData; key: CryptoKey } | null>(null);
+
+  if (data.encrypted && !plain) {
+    return (
+      <VaultFrame>
+        <KeyPrompt data={data} onDecrypted={(d, key) => setPlain({ data: d, key })} />
+      </VaultFrame>
+    );
+  }
+
+  const shown = plain?.data ?? data;
+  const decrypted = !!plain;
+
+  if (shown.type === "markdown") {
+    return <LedgerPage data={shown} decrypted={decrypted} />;
+  }
+
+  return (
+    <VaultFrame decrypted={decrypted} wide={shown.type === "gallery" || shown.type === "code"}>
+      {shown.type === "code" && <CodeRenderer data={shown} raw={!decrypted} />}
+      {shown.type === "file" && shown.file && (
+        <FileRenderer data={shown} file={shown.file} encrypted={shown.encrypted} cryptoKey={plain?.key} />
+      )}
+      {shown.type === "gallery" && (
+        <GalleryRenderer data={shown} images={shown.images || []} encrypted={shown.encrypted} cryptoKey={plain?.key} />
+      )}
+      {!["code", "file", "gallery"].includes(shown.type) && <div className="text-muted">Unknown content type</div>}
+      <p className="text-center text-[13px] text-muted mt-8">
+        Shared privately with {appName}.{decrypted && " The key stayed in your browser."}
+      </p>
+    </VaultFrame>
+  );
+}
+
+function useAppName() {
+  const { data: auth } = useAuthStatus();
+  return auth?.appName || "Share";
+}
+
+/** The Vault page around a shared file, snippet or gallery. */
+function VaultFrame({ children, decrypted, wide }: { children: React.ReactNode; decrypted?: boolean; wide?: boolean }) {
+  const appName = useAppName();
+  return (
+    <div className="min-h-screen bg-bg text-fg">
+      <header className="flex items-center justify-between gap-3 h-14 px-4 sm:px-6 border-b border-line">
+        <span className="flex items-center gap-2.5 text-[15px] text-muted min-w-0">
+          <AppMark size={22} />
+          <span className="truncate">{appName}</span>
+        </span>
+        {decrypted && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-enc-bg text-enc whitespace-nowrap">
+            <Lock size={11} strokeWidth={2.2} /> Decrypted in your browser
+          </span>
         )}
-      </div>
+      </header>
+      <main className={`mx-auto px-4 sm:px-6 py-5 sm:py-11 ${wide ? "max-w-[1040px]" : "max-w-[780px]"}`}>{children}</main>
     </div>
   );
 }
 
-function EncryptedView({ data }: { data: ShareData }) {
-  const [decryptedData, setDecryptedData] = useState<ShareData | null>(null);
+/** Title card: type tile, title, mono details, date and views, actions. */
+function ShareHeader({ icon: Icon, title, detail, data, children }: {
+  icon: LucideIcon;
+  title: string;
+  detail?: string;
+  data: ShareData;
+  children?: React.ReactNode;
+}) {
+  const limited = !!data.max_hits && data.hits >= data.max_hits;
+  return (
+    <section className="sm:bg-surface sm:border sm:border-line sm:rounded-[18px] sm:p-[26px]">
+      <div className="flex items-center gap-4">
+        <span className="w-14 h-14 rounded-xl bg-surface-2 sm:bg-surface-2 text-muted inline-flex items-center justify-center shrink-0 border border-line sm:border-0">
+          <Icon size={24} strokeWidth={1.6} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-[26px] font-semibold tracking-[-0.02em] leading-tight break-words">{title}</h1>
+          {detail && <div className="font-mono text-[13px] text-muted mt-1 truncate">{detail}</div>}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 mt-4 text-[13px] text-muted">
+        <span className="hidden sm:inline-flex items-center gap-1.5"><Calendar size={14} /> Shared {formatShortDate(data.created_at)}</span>
+        <span className={`inline-flex items-center gap-1.5 ${limited ? "text-danger" : ""}`}>
+          <Eye size={14} /> {data.max_hits ? `${data.hits} of ${data.max_hits}` : formatCount(data.hits)} views
+        </span>
+      </div>
+      {children && <div className="flex flex-wrap gap-2.5 mt-5">{children}</div>}
+    </section>
+  );
+}
+
+function CopyLinkButton({ className = "" }: { className?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      variant="secondary"
+      className={`h-11 ${className}`}
+      onClick={() => {
+        navigator.clipboard.writeText(window.location.href);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }}
+    >
+      {copied ? <Check size={16} /> : <Copy size={16} />} {copied ? "Copied" : "Copy link"}
+    </Button>
+  );
+}
+
+function KeyPrompt({ data, onDecrypted }: { data: ShareData; onDecrypted: (d: ShareData, key: CryptoKey) => void }) {
   const [keyInput, setKeyInput] = useState("");
   const [error, setError] = useState("");
   const [decrypting, setDecrypting] = useState(false);
-
-  const [cryptoKey, setCryptoKey] = useState<CryptoKey | null>(null);
 
   const doDecrypt = useCallback(async (keyStr: string) => {
     setDecrypting(true);
@@ -129,14 +226,13 @@ function EncryptedView({ data }: { data: ShareData }) {
         decrypted.code = { ...data.code, content: plaintext };
       }
 
-      setCryptoKey(key);
-      setDecryptedData(decrypted);
+      onDecrypted(decrypted, key);
     } catch {
-      setError("Decryption failed. Check the key and try again.");
+      setError("That key doesn't open this share. Check it and try again.");
     } finally {
       setDecrypting(false);
     }
-  }, [data]);
+  }, [data, onDecrypted]);
 
   // Auto-decrypt if key is in URL hash
   useEffect(() => {
@@ -144,68 +240,112 @@ function EncryptedView({ data }: { data: ShareData }) {
     if (hashKey) {
       doDecrypt(hashKey);
     }
-  }, [doDecrypt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  if (decryptedData) {
-    return <ContentRenderer data={decryptedData} cryptoKey={cryptoKey} />;
+  const submit = () => {
+    // Extract key from pasted URL or use as-is
+    const match = keyInput.match(/key=([A-Za-z0-9_-]+)/);
+    doDecrypt(match ? match[1] : keyInput.trim());
+  };
+
+  if (decrypting && !keyInput) {
+    return <div className="flex flex-col items-center gap-3 py-24 text-sm text-muted"><Spinner /> Decrypting in your browser…</div>;
   }
 
   return (
-    <div className="max-w-md mx-auto mt-16">
-      <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 text-center space-y-4">
-        <Lock size={40} className="mx-auto text-yellow-500" />
-        <h2 className="text-lg font-semibold text-neutral-800 dark:text-neutral-200">This content is encrypted</h2>
-        <p className="text-sm text-neutral-500">Enter the decryption key to view this content.</p>
-        {error && (
-          <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/50 rounded-lg text-sm text-red-600 dark:text-red-300">{error}</div>
-        )}
-        <Input
-          value={keyInput}
-          onChange={(e) => setKeyInput(e.target.value)}
-          placeholder="Paste decryption key or full URL"
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && keyInput.trim()) {
-              // Extract key from pasted URL or use as-is
-              const match = keyInput.match(/key=([A-Za-z0-9_-]+)/);
-              doDecrypt(match ? match[1] : keyInput.trim());
-            }
-          }}
-        />
-        <Button
-          onClick={() => {
-            const match = keyInput.match(/key=([A-Za-z0-9_-]+)/);
-            doDecrypt(match ? match[1] : keyInput.trim());
-          }}
-          loading={decrypting}
-          className="w-full"
-        >
-          Decrypt
-        </Button>
-      </div>
+    <div className="max-w-md mx-auto sm:mt-10 bg-surface border border-line rounded-[18px] p-6 sm:p-7">
+      <span className="w-12 h-12 rounded-xl bg-enc-bg text-enc inline-flex items-center justify-center mb-4">
+        <Lock size={22} />
+      </span>
+      <h1 className="text-xl font-semibold tracking-[-0.01em]">This share is encrypted</h1>
+      <p className="text-sm text-muted mt-1.5 mb-5">
+        Paste the key, or the full link with <span className="font-mono text-xs">#key=</span>. It is used only in this browser.
+      </p>
+      {error && (
+        <div className="mb-4 p-3 rounded-lg bg-danger-bg text-danger text-sm" role="alert">{error}</div>
+      )}
+      <Input
+        aria-label="Decryption key"
+        value={keyInput}
+        onChange={(e) => setKeyInput(e.target.value)}
+        placeholder="Key or full link"
+        className="font-mono"
+        autoFocus
+        onKeyDown={(e) => { if (e.key === "Enter" && keyInput.trim()) submit(); }}
+      />
+      <Button onClick={submit} loading={decrypting} disabled={!keyInput.trim()} className="w-full mt-3 h-11">
+        <Lock size={15} /> Decrypt
+      </Button>
     </div>
   );
 }
 
-function ContentRenderer({ data, cryptoKey }: { data: ShareData; cryptoKey?: CryptoKey | null }) {
-  switch (data.type) {
-    case "markdown":
-      return <MarkdownRenderer content={data.markdown?.content || ""} />;
-    case "code":
-      return <CodeRenderer content={data.code?.content || ""} language={data.code?.language} filename={data.code?.filename} slug={data.slug} />;
-    case "file":
-      // Checked here, not inside FileRenderer: an early return before its hooks
-      // breaks the rules of hooks.
-      return data.file ? <FileRenderer slug={data.slug} file={data.file} encrypted={data.encrypted} cryptoKey={cryptoKey} /> : null;
-    case "gallery":
-      return <GalleryRenderer slug={data.slug} images={data.images || []} encrypted={data.encrypted} cryptoKey={cryptoKey} />;
-    default:
-      return <div className="text-neutral-500">Unknown content type</div>;
-  }
+/** Ledger: the recipient's reading layout for shared markdown. */
+function LedgerPage({ data, decrypted }: { data: ShareData; decrypted: boolean }) {
+  const appName = useAppName();
+  const content = data.markdown?.content || "";
+  const [copied, setCopied] = useState<"text" | "link" | null>(null);
+  const copy = (what: "text" | "link") => {
+    navigator.clipboard.writeText(what === "text" ? content : window.location.href);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 2000);
+  };
+  const space = appName.indexOf(" ");
+  const wordmark = space > 0
+    ? <>{appName.slice(0, space)}<span className="text-ledger-mark">/</span>{appName.slice(space + 1)}</>
+    : appName;
+  const limited = !!data.max_hits && data.hits >= data.max_hits;
+
+  return (
+    <div className="min-h-screen bg-ledger-bg text-ledger-fg font-ledger">
+      <header className="max-w-[1200px] mx-auto flex items-center justify-between gap-4 h-14 sm:h-16 px-5 sm:px-10 border-b border-ledger-line">
+        <span className="font-ledger-display font-bold text-[15px] tracking-[-0.03em] truncate">{wordmark}</span>
+        <nav className="flex items-center gap-5 text-[13px] font-medium">
+          <button type="button" onClick={() => copy("text")} className="underline decoration-ledger-line underline-offset-4 hover:decoration-ledger-mark cursor-pointer">
+            {copied === "text" ? "Copied" : "Copy text"}
+          </button>
+          <button type="button" onClick={() => copy("link")} className="underline decoration-ledger-line underline-offset-4 hover:decoration-ledger-mark cursor-pointer">
+            {copied === "link" ? "Copied" : "Copy link"}
+          </button>
+        </nav>
+      </header>
+
+      <article className="max-w-[672px] mx-auto px-5 sm:px-0 pt-9 sm:pt-14 pb-16">
+        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ledger-muted">
+          Markdown · Shared {formatShortDate(data.created_at)}
+        </div>
+        {data.title && (
+          <h1 className="font-ledger-display font-bold text-[38px] sm:text-[56px] leading-[1.02] tracking-[-0.045em] mt-2.5 break-words">
+            {data.title}
+          </h1>
+        )}
+        <div className="border-t-2 border-ledger-rule mt-4" />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5 border-b border-ledger-line text-[13px] text-ledger-muted">
+          <span className={limited ? "text-ledger-mark-ink" : ""}>
+            {data.max_hits ? `${data.hits} of ${data.max_hits}` : formatCount(data.hits)} views
+          </span>
+          {decrypted && (
+            <span className="inline-flex items-center gap-1.5 text-ledger-fg">
+              <span className="px-1.5 py-px bg-ledger-mark text-[10px] font-bold tracking-[0.06em] text-black">E2E</span>
+              Decrypted in your browser
+            </span>
+          )}
+        </div>
+        <div className="mt-7">
+          <MarkdownRenderer content={content} />
+        </div>
+      </article>
+
+      <footer className="max-w-[720px] mx-auto px-5 sm:px-6 pt-6 pb-12 border-t border-ledger-line text-[13px] text-ledger-muted">
+        Shared privately with {appName}.
+      </footer>
+    </div>
+  );
 }
 
 function MarkdownRenderer({ content }: { content: string }) {
   const [html, setHtml] = useState("");
-  const [copied, setCopied] = useState(false);
   const { resolved: themeMode } = useTheme();
   const containerRef = useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
@@ -248,168 +388,33 @@ function MarkdownRenderer({ content }: { content: string }) {
   }, [html, themeMode]);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
-      const [{ marked }, { default: DOMPurify }, { createHighlighter }] = await Promise.all([
-        import("marked"),
-        import("dompurify"),
-        import("shiki"),
-      ]);
-
-      // Always use dark theme for code blocks in markdown — gives consistent dark contrast
-      const shikiTheme = "github-dark";
-      let highlighter: Awaited<ReturnType<typeof createHighlighter>> | null = null;
-
-      // Sanitizing strips every inline style; the renderer's own styles are
-      // registered here and restored afterwards (see RendererStyles).
-      const styles = new RendererStyles();
-      const renderer = new marked.Renderer();
-      const wrapCode = (html: string) =>
-        `<div class="code-block-wrapper">${html}<button class="copy-code-btn" title="Copy">${copySvgSmall}</button></div>`;
-
-      renderer.code = function ({ text, lang }: { text: string; lang?: string }) {
-        // Mermaid blocks — render as placeholder, hydrated after mount
-        if (lang === "mermaid") {
-          return `<div class="mermaid-block my-3">${escapeHtml(text)}</div>`;
-        }
-        if (highlighter && lang) {
-          try {
-            return wrapCode(styles.adopt(highlighter.codeToHtml(text, { lang, theme: shikiTheme })));
-          } catch {
-            // language not loaded, fall through
-          }
-        }
-        return wrapCode(`<pre${styles.attr("background:#24292e;color:#e1e4e8")}><code class="language-${escapeHtml(lang || "plaintext")}">${escapeHtml(text)}</code></pre>`);
-      };
-
-      // Obsidian-style callouts: > [!type] Title
-      const isDark = themeMode === "dark";
-      renderer.blockquote = function ({ text }: { text: string }) {
-        const calloutMatch = text.match(/^\[!([\w-]+)\]\s*(.*?)(?:\n([\s\S]*))?$/);
-        if (calloutMatch) {
-          const type = calloutMatch[1].toLowerCase();
-          const title = calloutMatch[2]?.trim() || type.charAt(0).toUpperCase() + type.slice(1);
-          const bodyRaw = calloutMatch[3]?.trim() || "";
-          const bodyHtml = bodyRaw ? marked.parse(bodyRaw, { async: false }) as string : "";
-          const { icon, bg, accent, text: textColor } = calloutStyle(type, isDark);
-          // The heading is built here (title escaped), so its styles are ours;
-          // the body is author markdown and gets none of its own.
-          const heading = styles.adopt(
-            `<div style="font-weight:600;display:flex;align-items:center;gap:0.5rem${bodyHtml ? ";margin-bottom:0.25rem" : ""}">${icon} ${escapeHtml(title)}</div>`,
-          );
-          return `<div class="callout"${styles.attr(`background:${bg};border-left:4px solid ${accent};color:${textColor};border-radius:0.5rem;padding:0.75rem 1rem;margin:0.75rem 0`)}>
-            ${heading}
-            ${bodyHtml ? `<div${styles.attr("font-size:0.875rem;opacity:0.9")}>${bodyHtml}</div>` : ""}
-          </div>`;
-        }
-        return `<blockquote>${text}</blockquote>`;
-      };
-
-      // Collect languages from content to load (excluding mermaid)
-      const langSet = new Set<string>();
-      const codeBlockRegex = /```(\w+)/g;
-      let match;
-      while ((match = codeBlockRegex.exec(content)) !== null) {
-        if (match[1] !== "mermaid") langSet.add(match[1]);
-      }
-
-      if (langSet.size > 0) {
-        try {
-          highlighter = await createHighlighter({
-            themes: [shikiTheme],
-            langs: [...langSet],
-          });
-        } catch {
-          // Shiki failed to load, will use plain code blocks
-        }
-      }
-
-      const raw = marked.parse(content, { renderer });
-      const resolved = typeof raw === "string" ? raw : await raw;
-      setHtml(sanitizeMarkdownHtml(DOMPurify, resolved, styles));
+      const html = await renderMarkdown(content, themeMode === "dark");
+      if (!cancelled) setHtml(html);
     })();
+    return () => { cancelled = true; };
   }, [content, themeMode]);
 
-  const copyRaw = () => {
-    navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   return (
-    <div>
-      <div className="flex justify-end gap-1 mb-4">
-        <Button variant="ghost" size="sm" onClick={copyRaw}>
-          {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <div
-        ref={containerRef}
-        className="[contain:paint] prose prose-neutral dark:prose-invert max-w-none prose-headings:text-neutral-900 dark:prose-headings:text-neutral-100 prose-a:text-primary dark:prose-a:text-primary-light prose-strong:text-neutral-800 dark:prose-strong:text-neutral-200 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_pre]:p-4 prose-p:my-2 prose-headings:mt-6 prose-headings:mb-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-pre:my-3 prose-blockquote:my-3 prose-hr:my-4 [&_.mermaid-block]:flex [&_.mermaid-block]:justify-center [&_.mermaid-rendered]:bg-transparent [&_.callout]:not-prose [&_code:not(pre_code)]:bg-neutral-100 dark:[&_code:not(pre_code)]:bg-neutral-800 [&_code:not(pre_code)]:px-1.5 [&_code:not(pre_code)]:py-0.5 [&_code:not(pre_code)]:rounded [&_code:not(pre_code)]:text-sm"
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
-    </div>
+    <div
+      ref={containerRef}
+      className="[contain:paint] ledger-prose"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
 }
 
-// Copy/check SVGs for code block buttons (14px)
-const copySvgSmall = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
-const checkSvgSmall = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-
-// Inline SVG icons for callouts (16px, Lucide-style stroke icons)
-const svgIcon = (path: string, color: string) =>
-  `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">${path}</svg>`;
-
-function calloutStyle(type: string, isDark: boolean): { icon: string; bg: string; accent: string; text: string } {
-  // [bg, accent/left-border, text]
-  const c = (light: [string, string, string], dark: [string, string, string]) =>
-    isDark ? { bg: dark[0], accent: dark[1], text: dark[2] } : { bg: light[0], accent: light[1], text: light[2] };
-
-  const icons: Record<string, string> = {
-    info:     '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
-    tip:      '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 1 4 12.9V17H8v-2.1A7 7 0 0 1 12 2z"/>',
-    warning:  '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-    danger:   '<polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
-    caution:  '<polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
-    note:     '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
-    abstract: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
-    summary:  '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
-    success:  '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
-    question: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-    failure:  '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
-    bug:      '<rect x="8" y="6" width="8" height="14" rx="4"/><path d="M19 10h2"/><path d="M3 10h2"/><path d="M19 14h2"/><path d="M3 14h2"/><path d="M17 4l2-2"/><path d="M5 4L3 2"/>',
-    example:  '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
-    quote:    '<path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V21z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3z"/>',
-  };
-
-  const defs: Record<string, { light: [string, string, string]; dark: [string, string, string] }> = {
-    info:     { light: ["#f0f4f8", "#3b82f6", "#1e3a5f"], dark: ["#1e293b", "#3b82f6", "#e2e8f0"] },
-    tip:      { light: ["#f0f9f4", "#22c55e", "#14532d"], dark: ["#1a2e1f", "#22c55e", "#e2e8f0"] },
-    warning:  { light: ["#fef9e7", "#eab308", "#713f12"], dark: ["#2a2517", "#eab308", "#e2e8f0"] },
-    danger:   { light: ["#fef2f2", "#ef4444", "#7f1d1d"], dark: ["#2a1717", "#ef4444", "#e2e8f0"] },
-    caution:  { light: ["#fef2f2", "#ef4444", "#7f1d1d"], dark: ["#2a1717", "#ef4444", "#e2e8f0"] },
-    note:     { light: ["#f5f5f5", "#737373", "#262626"], dark: ["#262626", "#737373", "#e2e8f0"] },
-    abstract: { light: ["#ecfeff", "#06b6d4", "#164e63"], dark: ["#1a2a2e", "#06b6d4", "#e2e8f0"] },
-    summary:  { light: ["#ecfeff", "#06b6d4", "#164e63"], dark: ["#1a2a2e", "#06b6d4", "#e2e8f0"] },
-    success:  { light: ["#f0f9f4", "#22c55e", "#14532d"], dark: ["#1a2e1f", "#22c55e", "#e2e8f0"] },
-    question: { light: ["#fef9e7", "#eab308", "#713f12"], dark: ["#2a2517", "#eab308", "#e2e8f0"] },
-    failure:  { light: ["#fef2f2", "#ef4444", "#7f1d1d"], dark: ["#2a1717", "#ef4444", "#e2e8f0"] },
-    bug:      { light: ["#fef2f2", "#ef4444", "#7f1d1d"], dark: ["#2a1717", "#ef4444", "#e2e8f0"] },
-    example:  { light: ["#faf5ff", "#a855f7", "#581c87"], dark: ["#231a2e", "#a855f7", "#e2e8f0"] },
-    quote:    { light: ["#f5f5f5", "#737373", "#262626"], dark: ["#262626", "#737373", "#e2e8f0"] },
-  };
-  const def = defs[type] || defs.note;
-  const colors = c(def.light, def.dark);
-  const iconPath = icons[type] || icons.note;
-  return { icon: svgIcon(iconPath, colors.accent), ...colors };
-}
-
-function CodeRenderer({ content, language, filename, slug }: { content: string; language?: string | null; filename?: string | null; slug: string }) {
+function CodeRenderer({ data, raw = true }: { data: ShareData; raw?: boolean }) {
+  const content = data.code?.content || "";
+  const language = data.code?.language;
+  const filename = data.code?.filename;
   const [highlighted, setHighlighted] = useState("");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    import("shiki").then(async ({ createHighlighter }) => {
-      const lang = language || inferLanguage(filename || "") || "plaintext";
+    import("shiki").then(async ({ createHighlighter, bundledLanguages }) => {
+      const lang = snippetLanguage(language || inferLanguage(filename || "") || "text", bundledLanguages);
       try {
         const highlighter = await createHighlighter({
           themes: ["github-dark"],
@@ -428,33 +433,37 @@ function CodeRenderer({ content, language, filename, slug }: { content: string; 
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const lines = content.split("\n").length;
+  const detail = [language || inferLanguage(filename || ""), `${lines} ${lines === 1 ? "line" : "lines"}`].filter(Boolean).join(" · ");
+
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          {filename && <span className="text-sm font-mono text-neutral-600 dark:text-neutral-400">{filename}</span>}
-          {language && <span className="text-xs px-2 py-0.5 bg-neutral-200 dark:bg-neutral-800 rounded text-neutral-600 dark:text-neutral-400">{language}</span>}
-        </div>
-        <div className="flex gap-1">
-          <a href={`/s/${slug}/raw`} target="_blank" rel="noopener noreferrer">
-            <Button variant="ghost" size="sm">
-              <FileCode size={14} /> Raw
-            </Button>
+    <div className="space-y-4 sm:space-y-5">
+      <ShareHeader icon={CodeIcon} title={data.title || filename || "Code snippet"} detail={detail} data={data}>
+        <Button onClick={copyCode} className="h-11 flex-1 sm:flex-none">
+          {copied ? <Check size={16} /> : <Copy size={16} />} {copied ? "Copied" : "Copy code"}
+        </Button>
+        {raw && (
+          <a href={`/s/${data.slug}/raw`} target="_blank" rel="noopener noreferrer" className={`${buttonBase} ${buttonVariants.secondary} ${buttonSizes.md} h-11`}>
+            <FileCode size={16} /> Raw
           </a>
-          <Button variant="ghost" size="sm" onClick={copyCode}>
-            {copied ? <Check size={14} /> : <Copy size={14} />} Copy
-          </Button>
-        </div>
+        )}
+        <CopyLinkButton className="max-sm:!hidden" />
+      </ShareHeader>
+      <div className="rounded-[14px] border border-line overflow-hidden bg-[#24292e]">
+        {filename && (
+          <div className="px-4 h-10 flex items-center border-b border-white/10 font-mono text-xs text-[#9aa2af]">{filename}</div>
+        )}
+        <div
+          className="overflow-x-auto text-[13px] leading-relaxed [&_pre]:p-4 [&_pre]:m-0 [&_code]:font-mono"
+          dangerouslySetInnerHTML={{ __html: highlighted || `<pre style="background:#24292e;color:#e1e4e8" class="p-4"><code>${escapeHtml(content)}</code></pre>` }}
+        />
       </div>
-      <div
-        className="overflow-x-auto text-sm [&_pre]:p-4 [&_pre]:m-0 [&_pre]:rounded-lg [&_code]:font-mono"
-        dangerouslySetInnerHTML={{ __html: highlighted || `<pre style="background:#24292e;color:#e1e4e8" class="p-4"><code>${escapeHtml(content)}</code></pre>` }}
-      />
     </div>
   );
 }
 
-function FileRenderer({ slug, file, encrypted, cryptoKey }: { slug: string; file: NonNullable<ShareData["file"]>; encrypted: boolean; cryptoKey?: CryptoKey | null }) {
+function FileRenderer({ data, file, encrypted, cryptoKey }: { data: ShareData; file: NonNullable<ShareData["file"]>; encrypted: boolean; cryptoKey?: CryptoKey | null }) {
+  const slug = data.slug;
   const [downloading, setDownloading] = useState(false);
   const [decryptedUrl, setDecryptedUrl] = useState<string | null>(null);
   const baseType = file.content_type.split(";")[0].trim().toLowerCase();
@@ -514,48 +523,53 @@ function FileRenderer({ slug, file, encrypted, cryptoKey }: { slug: string; file
 
   const previewUrl = decryptedUrl || (!cryptoKey ? (isPdf ? inlineUrl : isHtml ? rawUrl : downloadUrl) : null);
 
+  const primary = `${buttonBase} ${buttonVariants.primary} ${buttonSizes.md} h-11 flex-1 sm:flex-none px-5`;
+  const secondary = `${buttonBase} ${buttonVariants.secondary} ${buttonSizes.md} h-11`;
+  const frame = "w-full rounded-[10px] border border-line";
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-4 p-4 bg-neutral-100 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-800 rounded-lg">
-        <File size={24} className="text-neutral-500 dark:text-neutral-400" />
-        <div className="flex-1">
-          <div className="font-medium text-neutral-800 dark:text-neutral-200">{file.filename}</div>
-          <div className="text-sm text-neutral-500">{file.content_type} · {formatBytes(file.size)}</div>
-        </div>
-        {isHtml && !cryptoKey && (
-          <a href={rawUrl} target="_blank" rel="noopener noreferrer">
-            <Button variant="secondary"><ExternalLink size={16} /> View page</Button>
-          </a>
-        )}
+    <div className="space-y-4 sm:space-y-5">
+      <ShareHeader icon={File} title={data.title || file.filename} detail={`${file.content_type} · ${formatBytes(file.size)}`} data={data}>
         {cryptoKey ? (
-          <Button variant="secondary" onClick={handleEncryptedDownload} loading={downloading}>
+          <Button onClick={handleEncryptedDownload} loading={downloading} className="h-11 flex-1 sm:flex-none px-5">
             <Download size={16} /> Download
           </Button>
         ) : (
-          <a href={downloadUrl} download>
-            <Button variant="secondary"><Download size={16} /> Download</Button>
+          <a href={downloadUrl} download className={primary}>
+            <Download size={16} /> Download
           </a>
         )}
-      </div>
+        {isHtml && !cryptoKey && (
+          <a href={rawUrl} target="_blank" rel="noopener noreferrer" className={secondary}>
+            <ExternalLink size={16} /> View page
+          </a>
+        )}
+        <CopyLinkButton className="max-sm:!hidden" />
+      </ShareHeader>
 
-      {previewUrl && isImage && (
-        <img src={previewUrl} alt={file.filename} className="max-w-full rounded-lg border border-neutral-300 dark:border-neutral-800" />
-      )}
-      {previewUrl && isVideo && (
-        <video src={previewUrl} controls className="max-w-full rounded-lg border border-neutral-300 dark:border-neutral-800" />
-      )}
-      {previewUrl && isAudio && (
-        <audio src={previewUrl} controls className="w-full" />
-      )}
-      {previewUrl && isPdf && (
-        <iframe src={previewUrl} className="w-full h-[80vh] rounded-lg border border-neutral-300 dark:border-neutral-800" />
-      )}
-      {previewUrl && isHtml && (
-        <iframe
-          src={previewUrl}
-          sandbox="allow-scripts allow-popups allow-forms allow-modals"
-          className="w-full h-[80vh] rounded-lg border border-neutral-300 dark:border-neutral-800 bg-white"
-        />
+      {previewUrl && (isImage || isVideo || isAudio || isPdf || isHtml) && (
+        <section className="bg-surface-2/60 sm:bg-surface-2 border border-line rounded-[18px] p-3 sm:p-7 flex justify-center">
+          {isImage && (
+            <img src={previewUrl} alt={file.filename} className="max-w-full max-h-[75vh] rounded-[10px]" />
+          )}
+          {isVideo && (
+            <video src={previewUrl} controls className="max-w-full max-h-[75vh] rounded-[10px]" />
+          )}
+          {isAudio && (
+            <audio src={previewUrl} controls className="w-full" />
+          )}
+          {isPdf && (
+            <iframe src={previewUrl} title={file.filename} className={`${frame} h-[72vh] bg-white`} />
+          )}
+          {isHtml && (
+            <iframe
+              src={previewUrl}
+              title={file.filename}
+              sandbox="allow-scripts allow-popups allow-forms allow-modals"
+              className={`${frame} h-[72vh] bg-white`}
+            />
+          )}
+        </section>
       )}
     </div>
   );
@@ -578,11 +592,12 @@ function DecryptedImage({ src, alt, className, cryptoKey, contentType }: { src: 
     })();
     return () => { if (revoke) URL.revokeObjectURL(revoke); };
   }, [src, cryptoKey, contentType]);
-  if (!url) return <div className={`${className} bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center`}><FullPageSpinner /></div>;
+  if (!url) return <div className={`${className} bg-surface-2 flex items-center justify-center`}><Spinner size={20} /></div>;
   return <img src={url} alt={alt} className={className} />;
 }
 
-function GalleryRenderer({ slug, images, encrypted, cryptoKey }: { slug: string; images: NonNullable<ShareData["images"]>; encrypted: boolean; cryptoKey?: CryptoKey | null }) {
+function GalleryRenderer({ data, images, encrypted, cryptoKey }: { data: ShareData; images: NonNullable<ShareData["images"]>; encrypted: boolean; cryptoKey?: CryptoKey | null }) {
+  const slug = data.slug;
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   useEffect(() => {
@@ -596,26 +611,36 @@ function GalleryRenderer({ slug, images, encrypted, cryptoKey }: { slug: string;
     return () => document.removeEventListener("keydown", handler);
   }, [lightboxIndex, images.length]);
 
+  const imgSrc = (img: NonNullable<ShareData["images"]>[0]) => `/s/${slug}/image/${img.id}`;
+  const header = (
+    <ShareHeader icon={ImageIcon} title={data.title || "Gallery"} detail={`${images.length} ${images.length === 1 ? "image" : "images"}`} data={data}>
+      <CopyLinkButton />
+    </ShareHeader>
+  );
+
   if (images.length === 0) {
-    return <div className="text-center py-12 text-neutral-500">No images in this gallery</div>;
+    return <div className="space-y-5">{header}<div className="text-center py-12 text-muted">No images in this gallery</div></div>;
   }
 
-  const imgSrc = (img: NonNullable<ShareData["images"]>[0]) => `/s/${slug}/image/${img.id}`;
-
   return (
-    <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div className="space-y-4 sm:space-y-5">
+      {header}
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
         {images.map((img, i) => (
           <div
             key={img.id}
-            className="relative group cursor-pointer overflow-hidden rounded-lg border border-neutral-300 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-700 transition-colors"
+            role="button"
+            tabIndex={0}
+            aria-label={`Open ${img.caption || img.filename}`}
+            className="relative group cursor-pointer overflow-hidden rounded-xl border border-line bg-surface-2 hover:border-muted transition-colors"
             onClick={() => setLightboxIndex(i)}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setLightboxIndex(i); } }}
           >
             {cryptoKey ? (
               <DecryptedImage
                 src={imgSrc(img)}
                 alt={img.caption || img.filename}
-                className="w-full h-48 object-cover transition-transform group-hover:scale-105"
+                className="w-full aspect-[4/3] object-cover transition-transform group-hover:scale-[1.03]"
                 cryptoKey={cryptoKey}
                 contentType={img.content_type}
               />
@@ -623,12 +648,12 @@ function GalleryRenderer({ slug, images, encrypted, cryptoKey }: { slug: string;
               <img
                 src={imgSrc(img)}
                 alt={img.caption || img.filename}
-                className="w-full h-48 object-cover transition-transform group-hover:scale-105"
+                className="w-full aspect-[4/3] object-cover transition-transform group-hover:scale-[1.03]"
                 loading="lazy"
               />
             ) : (
-              <div className="w-full h-48 bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
-                <Lock size={24} className="text-neutral-400 dark:text-neutral-600" />
+              <div className="w-full aspect-[4/3] bg-surface-2 flex items-center justify-center">
+                <Lock size={24} className="text-enc" />
               </div>
             )}
             {img.caption && (
@@ -695,7 +720,7 @@ function GalleryRenderer({ slug, images, encrypted, cryptoKey }: { slug: string;
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
 

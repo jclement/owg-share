@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatBytes, formatSize, escapeHtml, inferLanguage, uploadContentType } from "./format";
+import { formatBytes, formatSize, escapeHtml, inferLanguage, uploadContentType, describeExpiry, formatShortDate, formatCount } from "./format";
 
 describe("formatBytes", () => {
   it("formats zero bytes", () => {
@@ -178,5 +178,46 @@ describe("uploadContentType", () => {
   it("falls back to application/octet-stream when the browser does not know the type", () => {
     expect(uploadContentType("")).toBe("application/octet-stream");
     expect(uploadContentType("  ")).toBe("application/octet-stream");
+  });
+});
+
+describe("describeExpiry", () => {
+  const now = new Date("2026-12-08T12:00:00Z").getTime();
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("reads Never for no expiry", () => {
+    expect(describeExpiry(null, now)).toEqual({ label: "Never", soon: false, expired: false });
+  });
+
+  it("counts days and flags the last week as soon", () => {
+    expect(describeExpiry(at(30 * DAY), now)).toEqual({ label: "in 30 days", soon: false, expired: false });
+    expect(describeExpiry(at(8 * DAY), now).soon).toBe(false);
+    expect(describeExpiry(at(5 * DAY), now)).toEqual({ label: "in 5 days", soon: true, expired: false });
+    expect(describeExpiry(at(DAY + 60_000), now).label).toBe("in 1 day");
+  });
+
+  it("switches to hours inside the last day", () => {
+    expect(describeExpiry(at(3 * 60 * 60 * 1000), now)).toEqual({ label: "in 3 hours", soon: true, expired: false });
+    expect(describeExpiry(at(10 * 60 * 1000), now).label).toBe("in 1 hour");
+  });
+
+  it("reads Expired once the time has passed", () => {
+    expect(describeExpiry(at(-1000), now)).toEqual({ label: "Expired", soon: false, expired: true });
+  });
+});
+
+describe("formatShortDate", () => {
+  const now = new Date("2026-12-08T12:00:00Z");
+  it("drops the year for this year and keeps it otherwise", () => {
+    expect(formatShortDate("2026-12-06T12:00:00Z", now)).toBe("Dec 6");
+    expect(formatShortDate("2025-11-14T12:00:00Z", now)).toBe("Nov 14, 2025");
+  });
+});
+
+describe("formatCount", () => {
+  it("groups thousands", () => {
+    expect(formatCount(2431)).toBe("2,431");
+    expect(formatCount(7)).toBe("7");
   });
 });
