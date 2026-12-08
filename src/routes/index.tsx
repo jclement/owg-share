@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouterState, Link } from "@tanstack/react-router";
 import { useState, useEffect, useRef } from "react";
 import { useAuthStatus, useShares, useShareStats, useDeleteShare, type Share } from "../api/hooks";
 import { Spinner } from "../components/ui/Spinner";
@@ -10,6 +10,7 @@ import { useToast } from "../components/ui/Toast";
 import { useShell } from "../components/Shell";
 import { SHARE_TYPES, isShareType, shareTypeIcon, type ShareType } from "../components/shareTypes";
 import { describeExpiry, formatShortDate, formatCount } from "../lib/format";
+import { pageAfterEmptyResult } from "../lib/pagination";
 import {
   Plus, Copy, ExternalLink, Trash2, Search, Pencil, QrCode, MoreHorizontal, X, Inbox,
 } from "lucide-react";
@@ -53,7 +54,10 @@ function DashboardContent() {
   const { openNewShare } = useShell();
   const [editingShareId, setEditingShareId] = useState<string | null>(null);
   const [qrShare, setQrShare] = useState<{ slug: string; title: string } | null>(null);
-  const [searchInput, setSearchInput] = useState(search ?? "");
+  // What the user is typing, until it is written to the URL; null shows the
+  // URL's own query, so navigation (sidebar, Back, Forward) is never undone.
+  const [draft, setDraft] = useState<string | null>(null);
+  const searchInput = draft ?? search ?? "";
   const [phoneSearchOpen, setPhoneSearchOpen] = useState(!!search);
   const searchRef = useRef<HTMLInputElement>(null);
   const phoneSearchRef = useRef<HTMLInputElement>(null);
@@ -62,15 +66,32 @@ function DashboardContent() {
   const deleteShare = useDeleteShare();
   const { toast } = useToast();
 
-  // Typing filters after a short pause; the query lives in the URL.
+  // Typing filters after a short pause; the query lives in the URL. Only a
+  // user edit (a draft) is written back.
   useEffect(() => {
-    const next = searchInput.trim() || undefined;
+    if (draft === null) return;
+    const next = draft.trim() || undefined;
     if (next === search) return;
     const t = setTimeout(() => {
       navigate({ search: (prev) => ({ ...prev, q: next, page: undefined }), replace: true });
     }, 250);
     return () => clearTimeout(t);
-  }, [searchInput, search, navigate]);
+  }, [draft, search, navigate]);
+
+  // Any change to the URL's search (our own write, a sidebar link, Back or
+  // Forward) drops the draft: the input then shows what the URL says.
+  const searchStr = useRouterState({ select: (st) => st.location.searchStr });
+  useEffect(() => { setDraft(null); }, [searchStr]);
+
+  // A page past the end (a saved page-2 link after shares were deleted, or
+  // deleting the last row on the last page) goes to the last page with rows,
+  // instead of showing "No shares yet" with no way back.
+  const total = shares?.meta.total ?? 0;
+  const redirectPage = shares ? pageAfterEmptyResult(page, shares.data.length, total, PER_PAGE) : null;
+  const pastEnd = redirectPage !== null;
+  useEffect(() => {
+    if (redirectPage !== null) navigate({ search: (prev) => ({ ...prev, page: redirectPage > 1 ? redirectPage : undefined }), replace: true });
+  }, [redirectPage, navigate]);
 
   // "/" focuses search, as the hint in the box says.
   useEffect(() => {
@@ -115,7 +136,6 @@ function DashboardContent() {
   const heading = typeMeta ? typeMeta.plural : "All shares";
   const count = typeFilter ? stats?.byType[typeFilter] ?? 0 : stats?.total ?? 0;
   const setPage = (p: number) => navigate({ search: (prev) => ({ ...prev, page: p > 1 ? p : undefined }) });
-  const total = shares?.meta.total ?? 0;
   const first = total === 0 ? 0 : (page - 1) * PER_PAGE + 1;
   const last = total === 0 ? 0 : first + (shares?.data.length ?? 0) - 1;
 
@@ -135,7 +155,7 @@ function DashboardContent() {
             ) : " "}
           </p>
         </div>
-        <SearchBox inputRef={searchRef} value={searchInput} onChange={setSearchInput} className="w-[340px] mt-1" />
+        <SearchBox inputRef={searchRef} value={searchInput} onChange={setDraft} className="w-[340px] mt-1" />
       </div>
 
       {/* Phone heading: counts, search toggle, type chips */}
@@ -146,14 +166,14 @@ function DashboardContent() {
           </p>
           <button
             type="button"
-            onClick={() => { setPhoneSearchOpen((o) => !o); if (phoneSearchOpen) setSearchInput(""); else requestAnimationFrame(() => phoneSearchRef.current?.focus()); }}
+            onClick={() => { setPhoneSearchOpen((o) => !o); if (phoneSearchOpen) setDraft(""); else requestAnimationFrame(() => phoneSearchRef.current?.focus()); }}
             aria-label={phoneSearchOpen ? "Close search" : "Search"}
             className="w-9 h-9 -mr-1.5 inline-flex items-center justify-center rounded-lg text-muted hover:text-fg cursor-pointer"
           >
             {phoneSearchOpen ? <X size={19} /> : <Search size={19} />}
           </button>
         </div>
-        {phoneSearchOpen && <SearchBox inputRef={phoneSearchRef} value={searchInput} onChange={setSearchInput} className="mt-2" />}
+        {phoneSearchOpen && <SearchBox inputRef={phoneSearchRef} value={searchInput} onChange={setDraft} className="mt-2" />}
         <div className="scroll-fade-x -mx-4 px-4 mt-3 mb-2 flex gap-2 overflow-x-auto pb-1" aria-label="Filter by type">
           <TypeChip label="All" count={stats?.total} active={!typeFilter} type={undefined} />
           {SHARE_TYPES.map((t) => (
@@ -163,7 +183,7 @@ function DashboardContent() {
         </div>
       </div>
 
-      {isLoading ? (
+      {isLoading || pastEnd ? (
         <div className="flex justify-center py-16"><Spinner /></div>
       ) : shares?.data && shares.data.length > 0 ? (
         <>
@@ -204,7 +224,7 @@ function DashboardContent() {
             {search || typeFilter ? "Try another search, or clear the filter." : "Create one, or drop a file anywhere on this page."}
           </p>
           {search || typeFilter ? (
-            <Link to="/" search={{}} onClick={() => setSearchInput("")} className="text-sm text-accent hover:underline">Show all shares</Link>
+            <Link to="/" search={{}} className="text-sm text-accent hover:underline">Show all shares</Link>
           ) : (
             <Button onClick={() => openNewShare()}><Plus size={16} /> New share</Button>
           )}
