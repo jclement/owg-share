@@ -129,6 +129,10 @@ describe("shares routes", () => {
       ["page=0&per_page=-5", 1, 20],
       ["page=2&per_page=1000", 2, 100],
       ["page=1.5&per_page=10", 1, 10],
+      // Integers whose offset SQLite cannot hold
+      ["page=1e20", 1, 20],
+      ["page=9007199254740991&per_page=100", 1, 100],
+      ["page=1e400", 1, 20],
     ])("normalises paging for %s", async (query, page, perPage) => {
       let listParams: any[] = [];
       db.responses.set("FROM shares WHERE user_id", (params: any[], sql: string) => {

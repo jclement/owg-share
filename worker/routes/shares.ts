@@ -18,9 +18,12 @@ shares.get("/", async (c) => {
   const type = url.searchParams.get("type") as ShareType | null;
   // Bad or out-of-range values fall back to defaults: NaN reached SQL as an
   // offset (500), and a negative per_page became LIMIT -n, which is no limit.
-  const page = positiveInt(url.searchParams.get("page"), 1);
+  // A huge page (1e20) is an integer, but its offset is not one SQLite can
+  // hold (500 again), so an offset outside the safe range means page 1.
+  let page = positiveInt(url.searchParams.get("page"), 1);
   const perPage = Math.min(positiveInt(url.searchParams.get("per_page"), 20), 100);
   const search = url.searchParams.get("search");
+  if (!Number.isSafeInteger((page - 1) * perPage)) page = 1;
   const offset = (page - 1) * perPage;
 
   let query = "SELECT * FROM shares WHERE user_id = ?";
