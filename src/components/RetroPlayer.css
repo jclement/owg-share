@@ -145,17 +145,58 @@
   color: var(--lcd-ink);
 }
 
+/* The display: one button, the same size in every mode, that steps to the
+   next mode when tapped. */
+.retro-viz {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 96px;
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.retro-viz:focus-visible {
+  outline: 2px solid var(--lcd-ink);
+  outline-offset: 3px;
+}
+@container (min-width: 520px) {
+  .retro-viz {
+    height: 108px;
+  }
+}
+
 .retro-meters {
   display: grid;
   grid-template-columns: 1fr;
+  grid-template-rows: 22px 1fr;
   gap: 8px;
-  margin-top: 10px;
+  height: 100%;
 }
 @container (min-width: 520px) {
   .retro-meters {
     grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr;
     gap: 14px;
-    align-items: end;
+  }
+}
+.retro-meter-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  min-width: 0;
+}
+@container (min-width: 520px) {
+  .retro-meter-row {
+    align-self: center;
+    height: 56px;
   }
 }
 .retro-ch {
@@ -167,16 +208,47 @@
   color: var(--lcd-dim);
   width: 8px;
 }
+@container (min-width: 520px) {
+  .retro-ch {
+    justify-content: space-around;
+  }
+}
 .retro-meter-canvas {
   display: block;
   flex: 1;
   min-width: 0;
-  height: 22px;
+  height: 100%;
 }
-.retro-spectrum-canvas {
+.retro-spectrum-canvas,
+.retro-screen {
   display: block;
   width: 100%;
-  height: 44px;
+  height: 100%;
+  min-height: 0;
+}
+
+/* The new mode's name, over the display for a moment. */
+.retro-flash {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 4px 10px;
+  border: 1px solid rgb(125 219 176 / 0.45);
+  border-radius: 3px;
+  background: rgb(7 11 10 / 0.88);
+  color: var(--lcd-ink);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow: 0 0 6px rgb(125 219 176 / 0.5);
+  pointer-events: none;
+  animation: retro-flash 1.4s ease-out forwards;
+}
+@keyframes retro-flash {
+  0%, 65% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 /* Transport keys: raised, and they press in. */
@@ -280,5 +352,9 @@
   }
   .retro-key {
     transition: none;
+  }
+  /* Shown, then gone, without a fade. */
+  .retro-flash {
+    animation: none;
   }
 }
