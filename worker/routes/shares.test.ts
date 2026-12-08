@@ -124,6 +124,27 @@ describe("shares routes", () => {
       expect(body.meta).toEqual({ total: 0, page: 1, per_page: 20 });
     });
 
+    it.each([
+      ["page=abc", 1, 20],
+      ["page=0&per_page=-5", 1, 20],
+      ["page=2&per_page=1000", 2, 100],
+      ["page=1.5&per_page=10", 1, 10],
+    ])("normalises paging for %s", async (query, page, perPage) => {
+      let listParams: any[] = [];
+      db.responses.set("FROM shares WHERE user_id", (params: any[], sql: string) => {
+        if (sql.includes("COUNT(*)")) return { count: 0 };
+        listParams = params;
+        return [];
+      });
+
+      const res = await req(app, `/api/shares?${query}`, env);
+      expect(res.status).toBe(200);
+      const body = await res.json<any>();
+      expect(body.meta).toMatchObject({ page, per_page: perPage });
+      // LIMIT ?, OFFSET ? are the last two bound values
+      expect(listParams.slice(-2)).toEqual([perPage, (page - 1) * perPage]);
+    });
+
     it("returns shares list with data", async () => {
       const mockShares = [
         { id: "s1", slug: "abc", type: "link", title: "Link 1", hits: 5 },

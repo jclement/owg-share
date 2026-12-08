@@ -16,8 +16,10 @@ shares.get("/", async (c) => {
   const userId = c.get("userId");
   const url = new URL(c.req.url);
   const type = url.searchParams.get("type") as ShareType | null;
-  const page = parseInt(url.searchParams.get("page") || "1");
-  const perPage = Math.min(parseInt(url.searchParams.get("per_page") || "20"), 100);
+  // Bad or out-of-range values fall back to defaults: NaN reached SQL as an
+  // offset (500), and a negative per_page became LIMIT -n, which is no limit.
+  const page = positiveInt(url.searchParams.get("page"), 1);
+  const perPage = Math.min(positiveInt(url.searchParams.get("per_page"), 20), 100);
   const search = url.searchParams.get("search");
   const offset = (page - 1) * perPage;
 
@@ -585,6 +587,11 @@ shares.post("/galleries/:id/reorder", async (c) => {
   await c.env.DB.batch(statements);
   return json({ reordered: true });
 });
+
+function positiveInt(value: string | null, fallback: number): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 ? n : fallback;
+}
 
 // Helper: resolve slug
 async function resolveSlug(db: D1Database, slugType: SlugType, customSlug?: string): Promise<string | Response> {
