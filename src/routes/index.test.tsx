@@ -158,6 +158,31 @@ describe("dashboard search", () => {
     expect(phoneToggle().getAttribute("aria-label")).toBe("Close search");
   });
 
+  it("keeps the phone field open, and focused, when a restored query is cleared by editing", async () => {
+    for (const entries of [["/?q=deploy"], ["/?q=deploy", "/"]]) {
+      const router = await mount(entries);
+      if (entries.length > 1) {
+        await act(async () => { router.history.back(); });
+        await settle();
+      }
+      const phoneBox = searchBoxes()[1];
+      expect(phoneBox.value).toBe("deploy");
+      await act(async () => { phoneBox.focus(); });
+      await type(phoneBox, "");
+      await settle(300); // the debounce removes q from the URL
+      expect(router.state.location.search).not.toHaveProperty("q");
+      expect(searchBoxes()).toHaveLength(2);
+      expect(searchBoxes()[1]).toBe(phoneBox);
+      expect(document.activeElement).toBe(phoneBox);
+      // Its replacement goes on from there.
+      await type(phoneBox, "release");
+      await settle(300);
+      expect(router.state.location.search).toMatchObject({ q: "release" });
+      await act(async () => { root.unmount(); });
+      root = createRoot(container);
+    }
+  });
+
   it("closing the phone field clears the query from the URL", async () => {
     const router = await mount(["/?q=deploy"]);
     expect(searchBoxes()).toHaveLength(2);

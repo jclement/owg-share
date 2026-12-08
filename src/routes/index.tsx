@@ -81,8 +81,11 @@ function DashboardContent() {
   }, [navigate]);
   // On a phone the search field is shown while the user has it open, and
   // always while the URL holds a query, so a list filtered by Back, Forward
-  // or a saved link never hides its query.
+  // or a saved link never hides its query. Editing the field opens it for
+  // good (until Close), so clearing a restored query does not unmount the
+  // field, and the keyboard, under the user's fingers.
   const [phoneSearchOpen, setPhoneSearchOpen] = useState(false);
+  const editPhoneSearch = (v: string) => { setPhoneSearchOpen(true); setDraft(v); };
   const phoneSearchShown = phoneSearchOpen || !!search;
   const searchRef = useRef<HTMLInputElement>(null);
   const phoneSearchRef = useRef<HTMLInputElement>(null);
@@ -208,7 +211,7 @@ function DashboardContent() {
             {phoneSearchShown ? <X size={19} /> : <Search size={19} />}
           </button>
         </div>
-        {phoneSearchShown && <SearchBox inputRef={phoneSearchRef} value={searchInput} onChange={setDraft} className="mt-2" />}
+        {phoneSearchShown && <SearchBox inputRef={phoneSearchRef} value={searchInput} onChange={editPhoneSearch} className="mt-2" />}
         <div className="scroll-fade-x -mx-4 px-4 mt-3 mb-2 flex gap-2 overflow-x-auto pb-1" aria-label="Filter by type">
           <TypeChip label="All" count={stats?.total} active={!typeFilter} type={undefined} />
           {SHARE_TYPES.map((t) => (
