@@ -11,4 +11,7 @@ export default defineConfig({
     tailwindcss(),
     cloudflare(),
   ],
+  // Same port as dev, so the RP_ORIGIN in .dev.vars (http://localhost:5173)
+  // matches and passkeys work in preview too.
+  preview: { port: 5173, strictPort: true },
 });

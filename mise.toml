@@ -17,8 +17,8 @@ run = "vite build"
 depends = ["install"]
 
 [tasks.preview]
-description = "Preview production build locally"
-run = "vite preview"
+description = "Preview production build locally (needs .dev.vars at build time)"
+run = "node scripts/check-preview-vars.mjs && vite preview"
 depends = ["build"]
 
 [tasks.deploy]

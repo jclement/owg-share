@@ -140,6 +140,8 @@ Or with mise:
 mise run dev
 ```
 
+`npm run preview` (or `mise run preview`) serves the production build on the same port. The build bakes in the `.dev.vars` present when it ran, so build after creating `.dev.vars`; preview refuses to start on a build without it, which would otherwise use the production `RP_ID` and break passkeys locally.
+
 ## Development Commands
 
 | Command | Description |
