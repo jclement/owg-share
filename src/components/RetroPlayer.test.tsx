@@ -150,26 +150,115 @@ describe("RetroPlayer", () => {
     expect(button("Pause")).not.toBeNull();
   });
 
-  it("hands over to a playing native element when the context will not start", async () => {
+  it("keeps the unrouted element playing, uninterrupted, when the context will not start", async () => {
     FakeAudioContext.resumeResult = "reject";
     await render();
     const deckAudio = container.querySelector("audio")!;
     await press("Play");
     const ctx = FakeAudioContext.instances[0];
     expect(playedOn(deckAudio)).toBe(1); // started inside the gesture
+    expect(pauseSpy).not.toHaveBeenCalled();
     expect(ctx.createMediaElementSource).not.toHaveBeenCalled();
-    expect(ctx.close).toHaveBeenCalled();
-    const fresh = await nativePlayer();
-    expect(playedOn(fresh)).toBe(1);
+    expect(container.querySelector("audio")).toBe(deckAudio);
+    expect(button("Pause")).not.toBeNull();
+    // The next Play press tries the context again, and routes once it runs.
+    await press("Pause");
+    FakeAudioContext.resumeResult = "ok";
+    await press("Play");
+    expect(ctx.resume).toHaveBeenCalledTimes(2);
+    expect(ctx.createMediaElementSource).toHaveBeenCalledWith(deckAudio);
   });
 
-  it("does not route while the context is still suspended, and hands over", async () => {
+  it("keeps the unrouted element playing when a hung resume times out", async () => {
+    vi.useFakeTimers();
+    try {
+      FakeAudioContext.resumeResult = "hangs";
+      await render();
+      const deckAudio = container.querySelector("audio")!;
+      await press("Play");
+      await act(async () => { vi.advanceTimersByTime(2000); });
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(container.querySelector("audio")).toBe(deckAudio);
+      expect(FakeAudioContext.instances[0].createMediaElementSource).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not route while the context is still suspended", async () => {
     FakeAudioContext.resumeResult = "stays-suspended";
     await render();
     await press("Play");
     expect(FakeAudioContext.instances[0].createMediaElementSource).not.toHaveBeenCalled();
-    const fresh = await nativePlayer();
-    expect(playedOn(fresh)).toBe(1);
+    expect(container.querySelector(".retro-deck")).not.toBeNull();
+    expect(playSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a clip that ends while a routed resume is pending is not replayed by the timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      await render();
+      await press("Play");
+      const ctx = FakeAudioContext.instances[0];
+      const routed = container.querySelector("audio")!;
+      await act(async () => ctx.setState("suspended"));
+      ctx.resume.mockImplementation(() => new Promise<void>(() => {}));
+      playSpy.mockClear();
+      await press("Play");
+      // A short cached clip: the element plays out and ends on its own.
+      await act(async () => { routed.dispatchEvent(new Event("ended")); });
+      await act(async () => { vi.advanceTimersByTime(2000); });
+      expect(container.querySelector(".retro-deck")).not.toBeNull();
+      expect(playSpy).not.toHaveBeenCalled();
+      expect(ctx.close).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a clip that ends while the first resume is pending is not routed or replaced later", async () => {
+    vi.useFakeTimers();
+    try {
+      FakeAudioContext.resumeResult = "hangs";
+      await render();
+      const deckAudio = container.querySelector("audio")!;
+      await press("Play");
+      await act(async () => { deckAudio.dispatchEvent(new Event("ended")); });
+      await act(async () => { vi.advanceTimersByTime(2000); });
+      expect(container.querySelector("audio")).toBe(deckAudio);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("carries a muted deck's volume into the native hand-over", async () => {
+    class NoSplitter extends FakeAudioContext {
+      createChannelSplitter = vi.fn(() => {
+        throw new Error("no splitter");
+      });
+    }
+    vi.stubGlobal("AudioContext", NoSplitter);
+    await act(async () => {
+      root.render(<RetroPlayer src="/s/abc/download" title="Test tone" contentType="audio/mpeg" />);
+    });
+    const volume = container.querySelector<HTMLInputElement>('input[aria-label="Volume"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(volume, "0");
+      volume.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("Play");
+    const fresh = container.querySelector("audio")!;
+    expect(fresh.controls).toBe(true);
+    expect(fresh.volume).toBe(0);
+    let volumeAtPlay = -1;
+    playSpy.mockImplementation(function (this: HTMLMediaElement) {
+      volumeAtPlay = this.volume;
+      return Promise.resolve();
+    });
+    await act(async () => { fresh.dispatchEvent(new Event("loadedmetadata")); });
+    expect(volumeAtPlay).toBe(0);
   });
 
   it("hands over to a playing native element when the browser refuses the element", async () => {

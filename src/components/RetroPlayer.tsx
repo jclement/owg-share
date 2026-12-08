@@ -15,17 +15,22 @@ import "./RetroPlayer.css";
  * shown instead. The meter loop runs only while there is something to draw
  * and the page is visible, and the context is closed on unmount.
  *
- * Every Play press is one attempt, and it ends in exactly one of three ways:
+ * Every Play press is one attempt, and it ends in exactly one of these ways:
  *
- *   context runs     -> unrouted: route the (already playing) element
- *                       routed:   play the element
- *   context stuck,   -> hand playback to a fresh native <audio>, playing,
- *   or routing fails     at the same position, for good
- *   Pause/Stop/Play  -> the attempt is dropped: nothing happens when the
- *   again, unmount      context settles
+ *   context runs       -> unrouted: route the (already playing) element
+ *                         routed:   play the element
+ *   context stuck      -> unrouted: nothing; the element keeps playing on its
+ *                                   own and the next Play press tries again
+ *                         routed:   hand over to native (it cannot be heard)
+ *   routing fails      -> hand over to native
+ *   the element stops  -> the attempt is dropped: nothing happens when the
+ *   (Pause, Stop, end      context settles
+ *   of track) or a
+ *   newer Play, unmount
  *
- * There is no in-between "deck without meters" mode: the deck's volume works
- * only through the graph on iOS, so a deck that cannot route is not offered.
+ * Hand over: a fresh native <audio> takes over for good, playing, at the same
+ * position and volume. A deck whose graph cannot be built is never kept: its
+ * volume works only through the graph on iOS.
  */
 
 interface RetroPlayerProps {
@@ -154,14 +159,16 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   const [metersLive, setMetersLive] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [scrollTitle, setScrollTitle] = useState(false);
-  // Set once Web Audio has failed (the context will not run, or the graph
-  // could not be built): a fresh native element takes over from the same
-  // position.
-  const [native, setNative] = useState<{ at: number } | null>(null);
+  // Set once Web Audio has failed (a routed element's context will not run,
+  // or the graph could not be built): a fresh native element takes over from
+  // the same position, at the deck's volume.
+  const [native, setNative] = useState<{ at: number; volume: number } | null>(null);
   const nativeRef = useRef(false);
-  // The Play press whose outcome is still awaited. Pause, Stop and a newer
-  // Play bump it, so a context that settles later changes nothing. (Unmount
-  // clears ctxRef, which already silences a pending wake.)
+  const volumeRef = useRef(volume);
+  // The Play press whose outcome is still awaited. The element pausing or
+  // ending, Stop and a newer Play bump it, so a context that settles later
+  // changes nothing. (Unmount clears ctxRef, which already silences a
+  // pending wake.)
   const pressRef = useRef(0);
 
   // --- Meter loop -------------------------------------------------------
@@ -263,7 +270,8 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
 
   /**
    * Give up on Web Audio for good: a fresh native element takes over, playing,
-   * from the same position. Only a live Play press gets here.
+   * from the same position at the same volume. Only a live Play press gets
+   * here.
    */
   const fallBackToNative = useCallback(() => {
     if (nativeRef.current) return;
@@ -276,7 +284,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
     const ctx = ctxRef.current;
     ctxRef.current = null;
     if (ctx && ctx.state !== "closed") ctx.close().catch(() => {});
-    setNative({ at: Number.isFinite(at) ? at : 0 });
+    setNative({ at: Number.isFinite(at) ? at : 0, volume: volumeRef.current });
   }, [stopLoop]);
 
   /**
@@ -338,8 +346,9 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
     const onTime = () => setCurrent(el.currentTime);
     const onDuration = () => setDuration(el.duration);
     const onPlay = () => { setPlaying(true); startLoop(); };
-    const onPause = () => setPlaying(false);
-    const onEnded = () => { setPlaying(false); el.currentTime = 0; };
+    // Stopped, by any means: a Play press still waiting on the context is over.
+    const onPause = () => { pressRef.current++; setPlaying(false); };
+    const onEnded = () => { pressRef.current++; setPlaying(false); el.currentTime = 0; };
     const onError = () => setLoadError(true);
     el.addEventListener("timeupdate", onTime);
     el.addEventListener("seeked", onTime);
@@ -403,8 +412,13 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
     // gesture. Routed, it is heard only through a running context: wait.
     if (!routed) el.play().catch(() => setPlaying(false));
     wakeAudio((running) => {
-      if (pressRef.current !== press) return; // paused, stopped or superseded
-      if (!running) return fallBackToNative();
+      if (pressRef.current !== press) return; // paused, stopped, ended or superseded
+      if (!running) {
+        // A routed element cannot be heard without the context. An unrouted
+        // one is playing on its own already: leave it be.
+        if (routed) fallBackToNative();
+        return;
+      }
       if (routed) {
         el.play().catch(() => setPlaying(false));
         return;
@@ -420,7 +434,10 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
     });
   };
 
-  /** Pause, and drop any Play press still waiting on the context. */
+  /**
+   * Pause, and drop any Play press still waiting on the context (the pause
+   * event does too, but pausing a paused element fires none).
+   */
   const halt = () => {
     pressRef.current++;
     audioRef.current?.pause();
@@ -450,6 +467,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
 
   const changeVolume = (v: number) => {
     setVolume(v);
+    volumeRef.current = v;
     const graph = graphRef.current;
     if (graph) graph.gain.gain.value = v;
     else if (audioRef.current) audioRef.current.volume = v;
@@ -465,7 +483,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
   if (native) {
     return (
       <div className="w-full max-w-[680px] space-y-2">
-        <NativeAudio src={src} startAt={native.at} />
+        <NativeAudio src={src} startAt={native.at} volume={native.volume} />
         <p className="text-xs text-muted">The meters could not run in this browser, so the plain player took over. Playback continues here.</p>
       </div>
     );
@@ -562,11 +580,12 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
 }
 
 /** The plain player that takes over from a broken graph, at the same position. */
-function NativeAudio({ src, startAt }: { src: string; startAt: number }) {
+function NativeAudio({ src, startAt, volume }: { src: string; startAt: number; volume: number }) {
   const ref = useRef<HTMLAudioElement>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    el.volume = volume; // before any sound: a muted deck stays muted
     const start = () => {
       if (startAt > 0) el.currentTime = startAt;
       // Outside a gesture this may be refused; the controls are right there.
