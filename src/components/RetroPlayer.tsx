@@ -402,7 +402,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
       <audio ref={audioRef} src={src} preload="metadata" />
 
       <div className="retro-lcd">
-        <div className="flex items-stretch gap-3">
+        <div className="retro-head">
           <button
             type="button"
             className="retro-clock"
@@ -415,7 +415,7 @@ export function RetroPlayer({ src, title, contentType }: RetroPlayerProps) {
             </span>
             <span className="retro-time" aria-hidden="true">{clock}</span>
           </button>
-          <div className="min-w-0 flex-1 flex flex-col justify-center gap-1">
+          <div className="retro-label">
             <div ref={titleBoxRef} className="retro-title" data-scroll={(scrollTitle && !reducedMotion) || undefined}>
               <span ref={titleTextRef}>{title}</span>
               {scrollTitle && !reducedMotion && <span aria-hidden="true">{title}</span>}
