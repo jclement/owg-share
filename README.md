@@ -30,13 +30,13 @@ A private, self-hosted sharing platform built on Cloudflare Workers. Share links
 | Code Editor | CodeMirror 6 |
 | Markdown | marked + Shiki + Mermaid |
 | Testing | Vitest + Playwright |
-| Build | Vite 6 |
+| Build | Vite 8 |
 
 ## Self-Hosting Guide
 
 ### Prerequisites
 
-- [Node.js 22+](https://nodejs.org) (managed via [mise](https://mise.jdx.dev) if you prefer)
+- [Node.js](https://nodejs.org) 22.12+ or 24+ (Node 23 and 25 are not supported; `mise.toml` pins Node 22 if you use [mise](https://mise.jdx.dev))
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up) (free tier works)
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/) (`npm install -g wrangler`)
 
