@@ -86,7 +86,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -117,7 +117,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);
@@ -137,7 +137,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(413);
       expect(body.success).toBe(false);
@@ -166,7 +166,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -191,7 +191,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);
@@ -215,7 +215,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(403);
       expect(body.success).toBe(false);
@@ -227,6 +227,18 @@ describe("Upload routes", () => {
   // POST /presign-multipart
   // =========================================================================
   describe("POST /presign-multipart", () => {
+    it("requires a filename and content type", async () => {
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/upload/presign-multipart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: "a.bin" }),
+      }), { KV: mockKV, R2: mockR2, DB: mockDB });
+
+      expect(res.status).toBe(400);
+      expect(mockR2.createMultipartUpload).not.toHaveBeenCalled();
+    });
+
     it("returns uploadId and r2Key for valid multipart request", async () => {
       const app = createApp();
       const req = makeRequest("/upload/presign-multipart", {
@@ -239,7 +251,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -264,6 +276,19 @@ describe("Upload routes", () => {
   // PUT /multipart-part/:uploadId/:partNumber
   // =========================================================================
   describe("PUT /multipart-part/:uploadId/:partNumber", () => {
+    it.each(["0", "10001", "1.5", "abc", "-1"])("rejects part number %s", async (part) => {
+      mockKV.get.mockResolvedValue(JSON.stringify({ userId: "test-user-123", r2Key: "k" }));
+
+      const app = createApp();
+      const res = await app.fetch(makeRequest(`/upload/multipart-part/mp-upload-123/${part}`, {
+        method: "PUT",
+        body: new Uint8Array([1]),
+      }), { KV: mockKV, R2: mockR2, DB: mockDB });
+
+      expect(res.status).toBe(400);
+      expect(mockR2.resumeMultipartUpload).not.toHaveBeenCalled();
+    });
+
     it("uploads part and returns etag for valid request", async () => {
       const uploadSession = JSON.stringify({
         userId: "test-user-123",
@@ -278,7 +303,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -303,7 +328,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);
@@ -324,7 +349,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(403);
       expect(body.success).toBe(false);
@@ -358,7 +383,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -379,6 +404,22 @@ describe("Upload routes", () => {
       expect(mockKV.delete).toHaveBeenCalledWith("multipart:mp-upload-123");
     });
 
+    it("completes the upload under the key it stored, not one the client sends", async () => {
+      mockKV.get.mockResolvedValue(JSON.stringify({ userId: "test-user-123", r2Key: "test-user-123/abc/large.mp4" }));
+
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/upload/complete-multipart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadId: "mp-upload-123", r2Key: "other-user/x/y", parts: [] }),
+      }), { KV: mockKV, R2: mockR2, DB: mockDB });
+      const body = await res.json<any>();
+
+      expect(res.status).toBe(200);
+      expect(mockR2.resumeMultipartUpload).toHaveBeenCalledWith("test-user-123/abc/large.mp4", "mp-upload-123");
+      expect(body.data.r2Key).toBe("test-user-123/abc/large.mp4");
+    });
+
     it("returns error when multipart upload session is missing", async () => {
       mockKV.get.mockResolvedValue(null);
 
@@ -394,7 +435,7 @@ describe("Upload routes", () => {
       });
 
       const res = await app.fetch(req, { KV: mockKV, R2: mockR2, DB: mockDB });
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.success).toBe(false);

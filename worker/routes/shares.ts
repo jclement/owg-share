@@ -3,6 +3,7 @@ import type { Env, Share, ShareType } from "../types";
 import { json, error, paginated } from "../lib/response";
 import { requireAuth } from "../middleware/auth";
 import { generateSlug, validateCustomSlug, type SlugType } from "../lib/slug";
+import { validateLinkUrl } from "../lib/url";
 
 type ShareApp = { Bindings: Env; Variables: { userId: string } };
 
@@ -15,9 +16,14 @@ shares.get("/", async (c) => {
   const userId = c.get("userId");
   const url = new URL(c.req.url);
   const type = url.searchParams.get("type") as ShareType | null;
-  const page = parseInt(url.searchParams.get("page") || "1");
-  const perPage = Math.min(parseInt(url.searchParams.get("per_page") || "20"), 100);
+  // Bad or out-of-range values fall back to defaults: NaN reached SQL as an
+  // offset (500), and a negative per_page became LIMIT -n, which is no limit.
+  // A huge page (1e20) is an integer, but its offset is not one SQLite can
+  // hold (500 again), so an offset outside the safe range means page 1.
+  let page = positiveInt(url.searchParams.get("page"), 1);
+  const perPage = Math.min(positiveInt(url.searchParams.get("per_page"), 20), 100);
   const search = url.searchParams.get("search");
+  if (!Number.isSafeInteger((page - 1) * perPage)) page = 1;
   const offset = (page - 1) * perPage;
 
   let query = "SELECT * FROM shares WHERE user_id = ?";
@@ -135,7 +141,8 @@ shares.post("/links", async (c) => {
 
   if (!body.url) return error("URL is required", "VALIDATION_ERROR");
 
-  try { new URL(body.url); } catch { return error("Invalid URL", "VALIDATION_ERROR"); }
+  const urlError = validateLinkUrl(body.url);
+  if (urlError) return error(urlError, "VALIDATION_ERROR");
 
   const slug = await resolveSlug(c.env.DB, body.slug_type || "short", body.custom_slug);
   if (typeof slug !== "string") return slug;
@@ -167,7 +174,8 @@ shares.put("/links/:id", async (c) => {
   if (!share) return error("Link share not found", "NOT_FOUND", 404);
 
   if (body.url) {
-    try { new URL(body.url); } catch { return error("Invalid URL", "VALIDATION_ERROR"); }
+    const urlError = validateLinkUrl(body.url);
+    if (urlError) return error(urlError, "VALIDATION_ERROR");
   }
 
   const updates: string[] = [];
@@ -582,6 +590,11 @@ shares.post("/galleries/:id/reorder", async (c) => {
   await c.env.DB.batch(statements);
   return json({ reordered: true });
 });
+
+function positiveInt(value: string | null, fallback: number): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 ? n : fallback;
+}
 
 // Helper: resolve slug
 async function resolveSlug(db: D1Database, slugType: SlugType, customSlug?: string): Promise<string | Response> {

@@ -20,7 +20,8 @@ vi.mock("@simplewebauthn/server", () => ({
   verifyAuthenticationResponse: (...args: unknown[]) => mockVerifyAuthenticationResponse(...args),
 }));
 
-import auth from "./auth";
+import { DatabaseSync } from "node:sqlite";
+import auth, { INSERT_FIRST_USER_SQL, INSERT_PASSKEY_FOR_USER_SQL } from "./auth";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -88,7 +89,7 @@ describe("Auth routes", () => {
       all: mockAll,
       run: mockRun,
     });
-    mockBatch.mockResolvedValue([]);
+    mockBatch.mockResolvedValue([{ meta: { changes: 1 } }, { meta: { changes: 1 } }]);
   });
 
   // =========================================================================
@@ -100,7 +101,7 @@ describe("Auth routes", () => {
 
       const app = createApp();
       const res = await app.fetch(makeRequest("/auth/status"), createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
@@ -114,7 +115,7 @@ describe("Auth routes", () => {
 
       const app = createApp();
       const res = await app.fetch(makeRequest("/auth/status"), createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(body.data.authenticated).toBe(false);
       expect(body.data.needsSetup).toBe(false);
@@ -142,7 +143,7 @@ describe("Auth routes", () => {
         headers: { Cookie: "session=valid-token-123" },
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(body.data.authenticated).toBe(true);
       expect(body.data.user.username).toBe("testuser");
@@ -163,7 +164,7 @@ describe("Auth routes", () => {
         headers: { Cookie: "session=expired-token" },
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(body.data.authenticated).toBe(false);
     });
@@ -190,12 +191,15 @@ describe("Auth routes", () => {
         body: JSON.stringify({ username: "newuser" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.challenge).toBe("test-challenge-abc");
       expect(body.data.userId).toBeDefined();
       expect(mockKV.put).toHaveBeenCalledOnce();
+      const [key, value] = mockKV.put.mock.calls[0];
+      expect(key).toBe(`challenge:signup:${body.data.userId}`);
+      expect(JSON.parse(value)).toMatchObject({ username: "newuser", firstUser: true });
     });
 
     it("returns error when username is empty", async () => {
@@ -206,7 +210,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ username: "" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("VALIDATION_ERROR");
@@ -222,7 +226,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ username: "seconduser" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(401);
       expect(body.error.code).toBe("UNAUTHORIZED");
@@ -240,7 +244,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ username: "taken" }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(409);
       expect(body.error.code).toBe("USERNAME_TAKEN");
@@ -255,6 +259,7 @@ describe("Auth routes", () => {
       mockKV.get.mockResolvedValue(JSON.stringify({
         challenge: "stored-challenge",
         username: "newuser",
+        firstUser: true,
       }));
 
       mockVerifyRegistrationResponse.mockResolvedValue({
@@ -281,14 +286,90 @@ describe("Auth routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.verified).toBe(true);
       expect(res.headers.get("Set-Cookie")).toContain("session=");
       expect(res.headers.get("Set-Cookie")).toContain("HttpOnly");
       expect(mockBatch).toHaveBeenCalledOnce();
-      expect(mockKV.delete).toHaveBeenCalled(); // challenge cleanup
+      expect(mockKV.delete).toHaveBeenCalledWith("challenge:signup:new-user-id"); // challenge cleanup
+    });
+
+    it("refuses a first-user challenge once someone has registered", async () => {
+      mockKV.get.mockResolvedValue(JSON.stringify({ challenge: "c", username: "late", firstUser: true }));
+      mockFirst.mockResolvedValue({ count: 1 });
+
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/auth/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "u2", credential: {} }),
+      }), createEnv());
+
+      expect(res.status).toBe(403);
+      expect((await res.json<any>()).error.code).toBe("SETUP_COMPLETE");
+      expect(mockVerifyRegistrationResponse).not.toHaveBeenCalled();
+      expect(mockBatch).not.toHaveBeenCalled();
+    });
+
+    it("issues no session when a concurrent setup created the first user first", async () => {
+      // Both requests passed the early check; inside the batch, the guarded
+      // INSERT found a user already there and inserted nothing.
+      mockKV.get.mockResolvedValue(JSON.stringify({ challenge: "c", username: "second", firstUser: true }));
+      mockFirst.mockResolvedValue({ count: 0 });
+      mockVerifyRegistrationResponse.mockResolvedValue({
+        verified: true,
+        registrationInfo: {
+          credential: { id: "cred-2", publicKey: new Uint8Array([1]), counter: 0, transports: [] },
+          credentialDeviceType: "singleDevice",
+          credentialBackedUp: false,
+        },
+      });
+      mockBatch.mockResolvedValue([{ meta: { changes: 0 } }, { meta: { changes: 0 } }]);
+
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/auth/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "u-second", credential: {} }),
+      }), createEnv());
+
+      expect(res.status).toBe(403);
+      expect((await res.json<any>()).error.code).toBe("SETUP_COMPLETE");
+      expect(res.headers.get("Set-Cookie")).toBeNull();
+      // the guarded statement is what ran
+      expect(mockDB.prepare).toHaveBeenCalledWith(INSERT_FIRST_USER_SQL);
+      expect(mockKV.put).not.toHaveBeenCalled(); // no session stored
+    });
+
+    it("requires a session to finish adding a user", async () => {
+      mockKV.get.mockResolvedValue(JSON.stringify({ challenge: "c", username: "second", firstUser: false }));
+
+      const app = createApp();
+      const res = await app.fetch(makeRequest("/auth/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "u2", credential: {} }),
+      }), createEnv());
+
+      expect(res.status).toBe(401);
+      expect(mockBatch).not.toHaveBeenCalled();
+    });
+
+    it("reads challenges from the signup namespace and burns them even on failure", async () => {
+      mockKV.get.mockResolvedValue(JSON.stringify({ challenge: "c", username: "x", firstUser: true }));
+      mockVerifyRegistrationResponse.mockRejectedValue(new Error("nope"));
+
+      const app = createApp();
+      await app.fetch(makeRequest("/auth/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "u3", credential: {} }),
+      }), createEnv());
+
+      expect(mockKV.get).toHaveBeenCalledWith("challenge:signup:u3");
+      expect(mockKV.delete).toHaveBeenCalledWith("challenge:signup:u3");
     });
 
     it("returns error when challenge is expired", async () => {
@@ -301,7 +382,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ userId: "user-id", credential: {} }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("CHALLENGE_EXPIRED");
@@ -311,6 +392,7 @@ describe("Auth routes", () => {
       mockKV.get.mockResolvedValue(JSON.stringify({
         challenge: "stored-challenge",
         username: "user",
+        firstUser: true,
       }));
 
       mockVerifyRegistrationResponse.mockRejectedValue(new Error("Invalid attestation"));
@@ -322,7 +404,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ userId: "uid", credential: {} }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("VERIFICATION_FAILED");
@@ -343,7 +425,7 @@ describe("Auth routes", () => {
       const app = createApp();
       const req = makeRequest("/auth/login/options", { method: "POST" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.challenge).toBe("login-challenge-xyz");
@@ -382,7 +464,7 @@ describe("Auth routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.verified).toBe(true);
@@ -401,7 +483,7 @@ describe("Auth routes", () => {
         body: JSON.stringify({ challengeId: "expired", credential: {} }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(400);
       expect(body.error.code).toBe("CHALLENGE_EXPIRED");
@@ -421,7 +503,7 @@ describe("Auth routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(401);
       expect(body.error.code).toBe("PASSKEY_NOT_FOUND");
@@ -449,10 +531,12 @@ describe("Auth routes", () => {
         }),
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(401);
       expect(body.error.code).toBe("AUTH_FAILED");
+      // The challenge is gone: the same one cannot be tried again
+      expect(mockKV.delete).toHaveBeenCalledWith("challenge:auth:ch-id");
     });
   });
 
@@ -467,7 +551,7 @@ describe("Auth routes", () => {
         headers: { Cookie: "session=token-to-clear" },
       });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.loggedOut).toBe(true);
@@ -479,10 +563,34 @@ describe("Auth routes", () => {
       const app = createApp();
       const req = makeRequest("/auth/logout", { method: "POST" });
       const res = await app.fetch(req, createEnv());
-      const body = await res.json();
+      const body = await res.json<any>();
 
       expect(res.status).toBe(200);
       expect(body.data.loggedOut).toBe(true);
     });
+  });
+});
+
+describe("first-user SQL (run against real SQLite)", () => {
+  it("lets only one of two racing setups create a user and passkey", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE);
+      CREATE TABLE passkeys (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+        public_key BLOB, counter INTEGER, device_type TEXT, backed_up INTEGER, transports TEXT, name TEXT);
+    `);
+    const setup = (userId: string, username: string, credId: string) => {
+      const user = db.prepare(INSERT_FIRST_USER_SQL).run(userId, username) as { changes: number };
+      const passkey = db.prepare(INSERT_PASSKEY_FOR_USER_SQL)
+        .run(credId, userId, new Uint8Array([1]), 0, "singleDevice", 0, "[]", "Default passkey", userId) as { changes: number };
+      return [user.changes, passkey.changes];
+    };
+
+    // D1 runs each batch as one transaction, one after the other
+    expect(setup("u1", "alice", "cred-1")).toEqual([1, 1]);
+    expect(setup("u2", "mallory", "cred-2")).toEqual([0, 0]);
+    expect((db.prepare("SELECT id FROM users").all() as Array<{ id: string }>).map((r) => r.id)).toEqual(["u1"]);
+    expect(db.prepare("SELECT id FROM passkeys").all()).toHaveLength(1);
   });
 });

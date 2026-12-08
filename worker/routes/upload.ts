@@ -77,6 +77,10 @@ upload.post("/presign-multipart", async (c) => {
     contentType: string;
   }>();
 
+  if (!body.filename || !body.contentType) {
+    return error("Filename and content type are required", "VALIDATION_ERROR");
+  }
+
   const r2Key = `${userId}/${crypto.randomUUID()}/${body.filename}`;
 
   const multipartUpload = await c.env.R2.createMultipartUpload(r2Key, {
@@ -99,7 +103,11 @@ upload.post("/presign-multipart", async (c) => {
 upload.put("/multipart-part/:uploadId/:partNumber", async (c) => {
   const userId = c.get("userId");
   const uploadId = c.req.param("uploadId");
-  const partNumber = parseInt(c.req.param("partNumber"), 10);
+  const partNumber = Number(c.req.param("partNumber"));
+  // R2 (like S3) numbers parts 1 to 10000
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
+    return error("Part number must be an integer from 1 to 10000", "VALIDATION_ERROR");
+  }
 
   const uploadData = await c.env.KV.get(`multipart:${uploadId}`);
   if (!uploadData) {
@@ -136,17 +144,18 @@ upload.post("/complete-multipart", async (c) => {
     return error("Multipart upload session not found", "UPLOAD_NOT_FOUND");
   }
 
-  const { userId: expectedUserId } = JSON.parse(uploadData);
+  // The key comes from the session this server stored, never from the client
+  const { userId: expectedUserId, r2Key } = JSON.parse(uploadData);
   if (expectedUserId !== userId) {
     return error("Unauthorized", "UNAUTHORIZED", 403);
   }
 
-  const multipartUpload = c.env.R2.resumeMultipartUpload(body.r2Key, body.uploadId);
+  const multipartUpload = c.env.R2.resumeMultipartUpload(r2Key, body.uploadId);
   await multipartUpload.complete(body.parts);
 
   await c.env.KV.delete(`multipart:${body.uploadId}`);
 
-  return json({ completed: true, r2Key: body.r2Key });
+  return json({ completed: true, r2Key });
 });
 
 export default upload;

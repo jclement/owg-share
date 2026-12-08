@@ -1,9 +1,8 @@
 import { Hono } from "hono";
 import { generateRegistrationOptions, verifyRegistrationResponse } from "@simplewebauthn/server";
-import type { Env, Passkey } from "../types";
+import type { Env } from "../types";
 import { json, error } from "../lib/response";
 import { requireAuth } from "../middleware/auth";
-import { createSession, sessionCookie } from "../lib/session";
 
 type PasskeyApp = { Bindings: Env; Variables: { userId: string } };
 
@@ -129,6 +128,8 @@ passkeys.post("/register/verify", async (c) => {
   if (!challengeData) {
     return error("Challenge expired", "CHALLENGE_EXPIRED");
   }
+  // Single use, whatever the outcome
+  await c.env.KV.delete(`challenge:reg:${userId}`);
 
   const { challenge } = JSON.parse(challengeData);
 
@@ -163,8 +164,6 @@ passkeys.post("/register/verify", async (c) => {
     JSON.stringify(credential.transports || []),
     body.name || "New passkey"
   ).run();
-
-  await c.env.KV.delete(`challenge:reg:${userId}`);
 
   return json({ verified: true, id: credential.id });
 });

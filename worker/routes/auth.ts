@@ -59,10 +59,8 @@ auth.post("/register/options", async (c) => {
 
   if (!isFirstUser) {
     // Must be authenticated to add new users
-    const token = getSessionToken(c.req.raw);
-    if (!token) return error("Authentication required", "UNAUTHORIZED", 401);
-    const session = await getSession(c.env, token);
-    if (!session) return error("Session expired", "SESSION_EXPIRED", 401);
+    const session = await currentSession(c.env, c.req.raw);
+    if (!session) return error("Authentication required", "UNAUTHORIZED", 401);
   }
 
   // Check username uniqueness
@@ -86,26 +84,51 @@ auth.post("/register/options", async (c) => {
     },
   });
 
-  // Store challenge in KV with 5-minute TTL
+  // Store challenge in KV with 5-minute TTL. Its own key prefix: passkeys.ts
+  // keys its add-a-passkey challenges by an existing user's id.
   await c.env.KV.put(
-    `challenge:reg:${userId}`,
-    JSON.stringify({ challenge: options.challenge, username }),
+    `challenge:signup:${userId}`,
+    JSON.stringify({ challenge: options.challenge, username, firstUser: isFirstUser }),
     { expirationTtl: 300 }
   );
 
   return json({ ...options, userId });
 });
 
+export const INSERT_USER_SQL = "INSERT INTO users (id, username) VALUES (?, ?)";
+export const INSERT_FIRST_USER_SQL =
+  "INSERT INTO users (id, username) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)";
+export const INSERT_PASSKEY_FOR_USER_SQL =
+  "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, backed_up, transports, name) " +
+  "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)";
+
 // Registration - verify
 auth.post("/register/verify", async (c) => {
   const body = await c.req.json<{ userId: string; credential: unknown }>();
 
-  const challengeData = await c.env.KV.get(`challenge:reg:${body.userId}`);
+  const challengeKey = `challenge:signup:${body.userId}`;
+  const challengeData = await c.env.KV.get(challengeKey);
   if (!challengeData) {
     return error("Registration challenge expired", "CHALLENGE_EXPIRED");
   }
+  // Single use, whatever the outcome
+  await c.env.KV.delete(challengeKey);
 
-  const { challenge, username } = JSON.parse(challengeData);
+  const { challenge, username, firstUser } = JSON.parse(challengeData) as {
+    challenge: string; username: string; firstUser?: boolean;
+  };
+
+  // Re-check who may register now, not only when the options were issued:
+  // first-user setup closes as soon as anyone has registered, and adding a
+  // user needs a live session at both steps.
+  if (firstUser) {
+    const userCount = await c.env.DB.prepare("SELECT COUNT(*) as count FROM users").first<{ count: number }>();
+    if (userCount && userCount.count > 0) {
+      return error("Setup is already complete", "SETUP_COMPLETE", 403);
+    }
+  } else if (!(await currentSession(c.env, c.req.raw))) {
+    return error("Authentication required", "UNAUTHORIZED", 401);
+  }
 
   let verification;
   try {
@@ -130,13 +153,13 @@ auth.post("/register/verify", async (c) => {
   // so we can look it up during authentication
   const userId = body.userId;
 
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      "INSERT INTO users (id, username) VALUES (?, ?)"
-    ).bind(userId, username),
-    c.env.DB.prepare(
-      "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, backed_up, transports, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(
+  // One batch, which D1 runs as a single transaction. For first-user setup the
+  // "no users yet" condition is part of the INSERT itself, so of two setups
+  // verifying at the same moment only the first creates a user; the check
+  // above is only a fast path. The passkey insert needs its user to exist.
+  const results = await c.env.DB.batch([
+    c.env.DB.prepare(firstUser ? INSERT_FIRST_USER_SQL : INSERT_USER_SQL).bind(userId, username),
+    c.env.DB.prepare(INSERT_PASSKEY_FOR_USER_SQL).bind(
       credential.id,
       userId,
       credential.publicKey,
@@ -144,12 +167,14 @@ auth.post("/register/verify", async (c) => {
       credentialDeviceType,
       credentialBackedUp ? 1 : 0,
       JSON.stringify(credential.transports || []),
-      "Default passkey"
+      "Default passkey",
+      userId
     ),
   ]);
 
-  // Clean up challenge
-  await c.env.KV.delete(`challenge:reg:${userId}`);
+  if (!results[0]?.meta?.changes) {
+    return error("Setup is already complete", "SETUP_COMPLETE", 403);
+  }
 
   // Create session
   const token = await createSession(c.env, userId);
@@ -191,6 +216,14 @@ auth.post("/login/verify", async (c) => {
   if (!challengeData) {
     return error("Authentication challenge expired", "CHALLENGE_EXPIRED");
   }
+  // Single use, whatever the outcome: a failed attempt cannot be retried
+  // against the same challenge.
+  // Known limit: KV has no atomic get-and-delete and is eventually consistent,
+  // so two verifications racing (or a read from a stale edge) can both see the
+  // challenge. Passkeys whose counter stays 0 do not catch the replay either.
+  // A real fix moves challenges to D1 (DELETE ... RETURNING), which needs a
+  // migration; see the j_10 report.
+  await c.env.KV.delete(`challenge:auth:${body.challengeId}`);
 
   const { challenge } = JSON.parse(challengeData);
   const credentialResponse = body.credential as { id: string; response: { authenticatorData: string } } & Parameters<typeof verifyAuthenticationResponse>[0]["response"];
@@ -235,9 +268,6 @@ auth.post("/login/verify", async (c) => {
     .bind(verification.authenticationInfo.newCounter, passkey.id)
     .run();
 
-  // Clean up challenge
-  await c.env.KV.delete(`challenge:auth:${body.challengeId}`);
-
   // Create session
   const token = await createSession(c.env, passkey.user_id);
 
@@ -252,6 +282,11 @@ auth.post("/login/verify", async (c) => {
     }
   );
 });
+
+async function currentSession(env: Env, request: Request) {
+  const token = getSessionToken(request);
+  return token ? getSession(env, token) : null;
+}
 
 // Logout
 auth.post("/logout", async (c) => {

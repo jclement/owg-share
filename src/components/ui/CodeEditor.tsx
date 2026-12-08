@@ -1,6 +1,6 @@
 import { useRef, useEffect } from "react";
 import { EditorView, placeholder as placeholderExt } from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { basicSetup } from "codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { markdown } from "@codemirror/lang-markdown";
@@ -20,7 +20,7 @@ import { StreamLanguage } from "@codemirror/language";
 import { ruby } from "@codemirror/legacy-modes/mode/ruby";
 
 function getLanguageExtension(lang: string) {
-  const map: Record<string, () => ReturnType<typeof markdown>> = {
+  const map: Record<string, () => Extension> = {
     markdown, javascript, typescript: () => javascript({ typescript: true }),
     jsx: () => javascript({ jsx: true }), tsx: () => javascript({ jsx: true, typescript: true }),
     python, html, css, json, sql, xml, rust, go, java, c: cpp, cpp, csharp: cpp, php,

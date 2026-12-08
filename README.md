@@ -140,6 +140,8 @@ Or with mise:
 mise run dev
 ```
 
+`npm run preview` (or `mise run preview`) serves the production build on the same port. The build bakes in the `.dev.vars` present when it ran, so build after creating `.dev.vars`; preview refuses to start on a build without it, which would otherwise use the production `RP_ID` and break passkeys locally.
+
 ## Development Commands
 
 | Command | Description |
@@ -149,8 +151,8 @@ mise run dev
 | `npm run test` | Run unit tests (Vitest) |
 | `npm run test:watch` | Run tests in watch mode |
 | `npm run test:e2e` | Run end-to-end tests (Playwright) |
-| `npm run typecheck` | Type-check TypeScript |
-| `npm run lint` | Lint with ESLint |
+| `npm run typecheck` | Type-check the frontend and the worker |
+| `npm run lint` | Lint with oxlint (`.oxlintrc.json`) |
 
 ## Project Structure
 

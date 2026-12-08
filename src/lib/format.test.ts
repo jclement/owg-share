@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatBytes, formatSize, escapeHtml, inferLanguage } from "./format";
+import { formatBytes, formatSize, escapeHtml, inferLanguage, uploadContentType } from "./format";
 
 describe("formatBytes", () => {
   it("formats zero bytes", () => {
@@ -70,7 +70,12 @@ describe("escapeHtml", () => {
   });
 
   it("escapes all special characters together", () => {
-    expect(escapeHtml("<a href=\"#\">R&D</a>")).toBe("&lt;a href=\"#\"&gt;R&amp;D&lt;/a&gt;");
+    expect(escapeHtml("<a href=\"#\">R&D</a>")).toBe("&lt;a href=&quot;#&quot;&gt;R&amp;D&lt;/a&gt;");
+  });
+
+  it("escapes quotes so text cannot leave an attribute value", () => {
+    expect(escapeHtml(`x" style="position:fixed`)).toBe("x&quot; style=&quot;position:fixed");
+    expect(escapeHtml("it's")).toBe("it&#39;s");
   });
 
   it("returns empty string unchanged", () => {
@@ -162,5 +167,16 @@ describe("inferLanguage", () => {
     expect(inferLanguage(".gitignore")).toBeNull();
     expect(inferLanguage("app.test.ts")).toBe("typescript");
     expect(inferLanguage("config.prod.json")).toBe("json");
+  });
+});
+
+describe("uploadContentType", () => {
+  it("keeps the type the browser reported", () => {
+    expect(uploadContentType("image/png")).toBe("image/png");
+  });
+
+  it("falls back to application/octet-stream when the browser does not know the type", () => {
+    expect(uploadContentType("")).toBe("application/octet-stream");
+    expect(uploadContentType("  ")).toBe("application/octet-stream");
   });
 });

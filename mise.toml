@@ -17,8 +17,8 @@ run = "vite build"
 depends = ["install"]
 
 [tasks.preview]
-description = "Preview production build locally"
-run = "vite preview"
+description = "Preview production build locally (needs .dev.vars at build time)"
+run = "node scripts/check-preview-vars.mjs && vite preview"
 depends = ["build"]
 
 [tasks.deploy]
@@ -38,12 +38,21 @@ depends = ["install"]
 
 [tasks.lint]
 description = "Run linter"
-run = "eslint src/ worker/"
+run = "oxlint src worker tests scripts"
 depends = ["install"]
 
 [tasks.typecheck]
 description = "Type-check frontend and worker"
-run = "tsc --noEmit && wrangler types"
+run = "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json"
+depends = ["install"]
+
+[tasks.check]
+description = "Typecheck, lint and run the unit tests"
+run = [
+  "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
+  "oxlint src worker tests scripts",
+  "vitest run",
+]
 depends = ["install"]
 
 [tasks."db:migrate"]

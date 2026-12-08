@@ -9,12 +9,23 @@ type AuthEnv = {
   Variables: { userId: string };
 };
 
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 export const requireAuth = createMiddleware<AuthEnv>(async (c, next) => {
   // Try session cookie first
   const token = getSessionToken(c.req.raw);
   if (token) {
     const session = await getSession(c.env, token);
     if (session) {
+      // The cookie is ambient, so a state-changing request must come from the
+      // app itself. SameSite=Lax already stops other sites; this also stops
+      // sibling subdomains (same site) and opaque-origin pages ("null"), such
+      // as a sandboxed shared HTML page. Requests without Origin are not from
+      // a browser page and pass.
+      const origin = c.req.header("Origin");
+      if (!SAFE_METHODS.has(c.req.method) && origin !== undefined && origin !== c.env.RP_ORIGIN) {
+        return error("Cross-origin request refused", "FORBIDDEN_ORIGIN", 403);
+      }
       c.set("userId", session.userId);
       return next();
     }
@@ -33,8 +44,13 @@ export const requireAuth = createMiddleware<AuthEnv>(async (c, next) => {
       .first<{ user_id: string; expires_at: string | null }>();
 
     if (apiKey) {
-      if (apiKey.expires_at && new Date(apiKey.expires_at) < new Date()) {
-        return error("API key expired", "API_KEY_EXPIRED", 401);
+      // Fail closed: an expiry that does not parse counts as expired, rather
+      // than as "never" (new Date("garbage") < now is false).
+      if (apiKey.expires_at) {
+        const expires = Date.parse(apiKey.expires_at);
+        if (Number.isNaN(expires) || expires < Date.now()) {
+          return error("API key expired", "API_KEY_EXPIRED", 401);
+        }
       }
 
       // Update last used (non-blocking)
