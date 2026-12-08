@@ -216,4 +216,80 @@ describe("RetroPlayer", () => {
     expect(container.querySelector('input[type="range"][aria-label="Volume"]')).not.toBeNull();
     expect(container.querySelector("button.retro-clock")!.getAttribute("aria-label")).toMatch(/elapsed/);
   });
+
+  it("hands over to a fresh native element when the graph breaks after binding", async () => {
+    class BreaksAfterBind extends FakeAudioContext {
+      createMediaElementSource = vi.fn(() => ({ connect: vi.fn(() => { throw new Error("connect failed"); }) }));
+    }
+    vi.stubGlobal("AudioContext", BreaksAfterBind);
+    await act(async () => {
+      root.render(<RetroPlayer src="/s/abc/download" title="Test tone" contentType="audio/mpeg" />);
+    });
+    const routed = container.querySelector("audio")!;
+    await press("Play");
+    const ctx = FakeAudioContext.instances[0];
+    expect(ctx.createMediaElementSource).toHaveBeenCalledTimes(1);
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(ctx.close).toHaveBeenCalled();
+    expect(container.querySelector(".retro-deck")).toBeNull();
+    const fresh = container.querySelector("audio")!;
+    expect(fresh).not.toBe(routed);
+    expect(fresh.controls).toBe(true);
+    expect(fresh.getAttribute("src")).toBe("/s/abc/download");
+  });
+
+  it("after an interruption, a resume that fails hands over to native playback and never plays the routed element", async () => {
+    await render();
+    await press("Play");
+    const ctx = FakeAudioContext.instances[0];
+    const routed = container.querySelector("audio")!;
+    await act(async () => ctx.setState("suspended"));
+    expect(button("Play")).not.toBeNull();
+    FakeAudioContext.resumeResult = "reject";
+    playSpy.mockClear();
+    await press("Play");
+    expect(ctx.resume).toHaveBeenCalledTimes(2);
+    // The routed element was not started silently.
+    expect(playSpy.mock.contexts).not.toContain(routed);
+    expect(container.querySelector(".retro-deck")).toBeNull();
+    const fresh = container.querySelector("audio")!;
+    expect(fresh).not.toBe(routed);
+    expect(fresh.controls).toBe(true);
+  });
+
+  it("after an interruption, a resume that hangs hands over once it times out", async () => {
+    vi.useFakeTimers();
+    try {
+      await render();
+      await press("Play");
+      const ctx = FakeAudioContext.instances[0];
+      await act(async () => ctx.setState("suspended"));
+      ctx.resume.mockImplementation(() => new Promise<void>(() => {}));
+      playSpy.mockClear();
+      await press("Play");
+      expect(container.querySelector(".retro-deck")).not.toBeNull();
+      expect(playSpy).not.toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(2000); });
+      expect(container.querySelector(".retro-deck")).toBeNull();
+      expect(container.querySelector("audio")!.controls).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("seeks within a clip shorter than a second", async () => {
+    await render();
+    const audio = container.querySelector("audio")!;
+    vi.spyOn(audio, "duration", "get").mockReturnValue(0.8);
+    await act(async () => { audio.dispatchEvent(new Event("durationchange")); });
+    const seek = container.querySelector<HTMLInputElement>('input[aria-label="Seek"]')!;
+    expect(seek.disabled).toBe(false);
+    expect(Number(seek.step)).toBeLessThanOrEqual(0.01);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(seek, "0.4");
+      seek.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(audio.currentTime).toBeCloseTo(0.4, 2);
+  });
 });
