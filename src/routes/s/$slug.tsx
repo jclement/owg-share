@@ -549,7 +549,7 @@ function FileRenderer({ data, file, encrypted, cryptoKey }: { data: ShareData; f
       </ShareHeader>
 
       {previewUrl && (isImage || isVideo || isAudio || isPdf || isHtml) && (
-        <section className="bg-surface-2/60 sm:bg-surface-2 border border-line rounded-[18px] p-3 sm:p-7 flex justify-center">
+        <section className={`flex justify-center ${isAudio ? "" : "bg-surface-2/60 sm:bg-surface-2 border border-line rounded-[18px] p-3 sm:p-7"}`}>
           {isImage && (
             <img src={previewUrl} alt={file.filename} className="max-w-full max-h-[75vh] rounded-[10px]" />
           )}
